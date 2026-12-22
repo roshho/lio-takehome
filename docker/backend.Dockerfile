@@ -8,7 +8,7 @@ WORKDIR /app
 
 # Install dependencies first for better layer caching
 COPY pyproject.toml ./
-RUN pip install --upgrade pip && pip install .
+RUN pip install --upgrade pip 'setuptools>=78.1.1' && pip install .
 
 # Copy application code
 COPY . .
