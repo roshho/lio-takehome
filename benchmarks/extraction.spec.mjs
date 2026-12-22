@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { fileURLToPath } from 'node:url';
-import { attachJson, openRequestForm, readQuoteForm, selectedGroup, signIn, uploadQuote } from './browser.mjs';
+import { attachJson, createRequest, openRequestForm, orderLineHeading, readQuoteForm, selectedGroup, signIn, uploadQuote } from './browser.mjs';
 import { quotes } from './quotes.mjs';
 
 const normalized = (text) => text.toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -54,3 +55,42 @@ for (const quote of quotes) {
     }
   });
 }
+
+test('@quote-edits preserves quoted charges and flags alternative items for review', async ({ page }) => {
+  const [quote] = quotes;
+  await signIn(page);
+  await openRequestForm(page);
+  await page.route('**/extraction', (route) => route.fulfill({ json: {
+    success: true,
+    data: {
+      title: 'Moss art panel and logo', vendorName: quote.vendors[0], commodityGroupId: 15,
+      totalCost: quote.total,
+      orderLines: [
+        { positionDescription: 'Moss art panel', unitPrice: 894.08, amount: 1, unit: 'piece', totalPrice: 715.26 },
+        { positionDescription: 'Horizontal logo', unitPrice: 622, amount: 1, unit: 'piece', totalPrice: 622 },
+      ],
+    },
+  } }));
+  const source = fileURLToPath(new URL(`../data/quotes/${quote.file}`, import.meta.url));
+  await uploadQuote(page, source, quote.file);
+  await expect(page.getByText(/review which items belong in this request/i)).toBeVisible();
+  const adjustment = page.getByLabel('Quote adjustment ($)');
+  await expect(adjustment).toHaveValue('348.88');
+
+  const logo = orderLineHeading(page).last().locator('../..');
+  await logo.getByText('Description', { exact: true }).locator('..').locator('input').fill('Horizontal logo, corrected wording');
+  expect((await readQuoteForm(page)).total).toBe('$1686.14');
+
+  await logo.getByText('Amount', { exact: true }).locator('..').locator('input').fill('2');
+  expect((await readQuoteForm(page)).total).toBe('$2308.14');
+
+  await logo.getByRole('button', { name: 'Remove' }).click();
+  expect((await readQuoteForm(page)).total).toBe('$1064.14');
+
+  await adjustment.fill('50');
+  expect((await readQuoteForm(page)).total).toBe('$765.26');
+
+  await createRequest(page, `Adjusted quote ${randomUUID()}`);
+  const savedTotal = page.getByText('Total Cost', { exact: true }).locator('..').locator('dd');
+  await expect(savedTotal).toHaveText('$765.26');
+});

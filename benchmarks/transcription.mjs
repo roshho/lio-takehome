@@ -25,6 +25,11 @@ function renderAndRead(pdf) {
 
 const engines = {
   pypdf: (pdf) => execFileSync(python, ['-c', [
+    'from sys import argv',
+    'from pypdf import PdfReader',
+    'print("\\n".join(page.extract_text() for page in PdfReader(argv[1]).pages))',
+  ].join('\n'), pdf], { cwd: backend, encoding: 'utf8' }),
+  'pypdf-layout': (pdf) => execFileSync(python, ['-c', [
     'from pathlib import Path',
     'from sys import argv',
     'from app.services.pdf import extract_text',
@@ -60,6 +65,16 @@ function checkEvidence(quote, text) {
   return checks;
 }
 
+function checkRows(quote, text) {
+  const rows = text.normalize('NFKC').split(/\r?\n/);
+  return Object.fromEntries(quote.lines.map((line, index) => {
+    const unitPrice = amountPattern(line.unitPrices[0]);
+    const extendedPrice = amountPattern(line.total);
+    const priceColumns = new RegExp(`${unitPrice.source}.*${extendedPrice.source}`);
+    return [`line ${index + 1}`, rows.some((row) => line.description.test(row) && priceColumns.test(row))];
+  }));
+}
+
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: { 'text-dir': { type: 'string' } },
@@ -81,9 +96,11 @@ for (const engine of selected) {
       const transcription = engines[engine](join(root, 'data/quotes', quote.file));
       const elapsedMs = Math.round(performance.now() - start);
       const checks = checkEvidence(quote, transcription);
-      results.push({ engine, quote: quote.id, file: quote.file, elapsedMs, checks });
+      const rowChecks = checkRows(quote, transcription);
+      results.push({ engine, quote: quote.id, file: quote.file, elapsedMs, checks, rowChecks });
       const missed = Object.keys(checks).filter((key) => !checks[key]);
-      console.log(`${engine} ${quote.id} ${Object.keys(checks).length - missed.length}/${Object.keys(checks).length} (${elapsedMs} ms)`);
+      const rows = Object.values(rowChecks);
+      console.log(`${engine} ${quote.id} ${Object.keys(checks).length - missed.length}/${Object.keys(checks).length} values, ${rows.filter(Boolean).length}/${rows.length} aligned rows (${elapsedMs} ms)`);
       if (missed.length) console.log(`  Missing ${missed.join(', ')}`);
     } catch (error) {
       results.push({ engine, quote: quote.id, file: quote.file, error: error.message });

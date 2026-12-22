@@ -15,6 +15,9 @@ interface OrderLine {
   totalPrice: number;
 }
 
+const subtotalInCents = (lines: OrderLine[]) =>
+  lines.reduce((sum, line) => sum + Math.round(line.totalPrice * 100), 0);
+
 export default function NewRequestPage() {
   const router = useRouter();
   const { data: commodityGroups } = useCommodityGroups();
@@ -27,7 +30,8 @@ export default function NewRequestPage() {
   const [department, setDepartment] = useState('');
   const [commodityGroupId, setCommodityGroupId] = useState<number | null>(null);
   const [orderLines, setOrderLines] = useState<OrderLine[]>([]);
-  const [totalCost, setTotalCost] = useState<number>(0);
+  const [quoteAdjustment, setQuoteAdjustment] = useState<string | null>(null);
+  const totalCost = (subtotalInCents(orderLines) + Math.round(Number(quoteAdjustment) * 100)) / 100;
 
   // UI state
   const [file, setFile] = useState<File | null>(null);
@@ -81,8 +85,12 @@ export default function NewRequestPage() {
       setVendorName(extracted.vendorName || '');
       setVatId(extracted.vatId || '');
       setDepartment(extracted.department || '');
-      setOrderLines(extracted.orderLines || []);
-      setTotalCost(extracted.totalCost || 0);
+      const lines = extracted.orderLines || [];
+      setOrderLines(lines);
+      const adjustment = extracted.totalCost
+        ? Math.round(extracted.totalCost * 100) - subtotalInCents(lines)
+        : 0;
+      setQuoteAdjustment((adjustment / 100).toFixed(2));
 
       // Set commodity group (now included in extraction)
       if (extracted.commodityGroupId) {
@@ -90,11 +98,14 @@ export default function NewRequestPage() {
       }
 
       // Show warnings for missing fields
-      if (extractionResult.missingFields && extractionResult.missingFields.length > 0) {
-        setWarning(
-          `⚠️ Could not extract: ${extractionResult.missingFields.join(', ')}. Please fill in these fields manually.`
-        );
+      const warnings = [];
+      if (extractionResult.missingFields?.length) {
+        warnings.push(`Could not extract: ${extractionResult.missingFields.join(', ')}. Review these fields manually.`);
       }
+      if (/\b(?:alternatives?|optional)\b|\(\s*alt\.?\s*\)/i.test(pdfText)) {
+        warnings.push('The quote mentions alternatives or optional items. Review which items belong in this request.');
+      }
+      setWarning(warnings.join(' '));
 
       setSuccess('✓ PDF extracted successfully! Review and submit.');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -132,18 +143,11 @@ export default function NewRequestPage() {
     }
 
     setOrderLines(updated);
-
-    // Update total cost
-    const newTotal = updated.reduce((sum, line) => sum + line.totalPrice, 0);
-    setTotalCost(newTotal);
   };
 
   // Remove order line
   const removeOrderLine = (index: number) => {
-    const updated = orderLines.filter((_, i) => i !== index);
-    setOrderLines(updated);
-    const newTotal = updated.reduce((sum, line) => sum + line.totalPrice, 0);
-    setTotalCost(newTotal);
+    setOrderLines(orderLines.filter((_, i) => i !== index));
   };
 
   // Submit form
@@ -438,6 +442,18 @@ export default function NewRequestPage() {
 
         {/* Total Cost */}
         <div className="bg-accent-soft/20 border-2 border-accent/40 rounded-lg p-6">
+          {quoteAdjustment !== null && (
+            <div className="mb-4">
+              <Input
+                label="Quote adjustment ($)"
+                type="number"
+                step="0.01"
+                value={quoteAdjustment}
+                onChange={(e) => setQuoteAdjustment(e.target.value)}
+                helperText="Difference between the quoted total and line subtotal. Review fees, taxes, and discounts after editing lines."
+              />
+            </div>
+          )}
           <div className="flex items-center justify-between">
             <span className="text-lg font-medium text-gray-900">Total Cost</span>
             <span className="text-3xl font-bold text-accent-deep">

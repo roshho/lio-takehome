@@ -4,6 +4,8 @@ Run with: python -m pytest tests/ -q   (or plainly: python tests/test_smoke.py)
 """
 import io
 import uuid
+from pathlib import Path
+from unittest.mock import Mock
 
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
@@ -15,6 +17,7 @@ from app.db.session import get_db
 from app.main import app
 from app.models import Article, CommodityGroup, RequestActivity, Supplier
 from app.seed import seed
+from app.services import extraction
 
 # ---------------------------------------------------------------------------
 # Test database (in-memory SQLite) + commodity group seed
@@ -400,6 +403,16 @@ def test_pdf_parse():
     assert r.status_code == 200, r.text
     assert "text" in r.json()  # blank page -> empty text, but parses fine
 
+    quote = Path(__file__).resolve().parents[2] / "data/quotes/QT-OF2312380-Cust-57692.pdf"
+    r = client.post(
+        "/pdf/parse",
+        files={"file": (quote.name, quote.read_bytes(), "application/pdf")},
+        headers=_auth(token),
+    )
+    assert r.status_code == 200, r.text
+    row = next(line for line in r.json()["text"].splitlines() if "VF-CU-FB-SQF" in line)
+    assert row.split()[-5:] == ["13.78", "sq", "ft", "52.00", "716.56"]
+
     # non-PDF rejected
     r = client.post(
         "/pdf/parse",
@@ -494,6 +507,39 @@ def test_extraction_without_api_key():
     # empty text
     r = client.post("/extraction", json={"text": "  "}, headers=_auth(token))
     assert r.json()["success"] is False
+
+
+def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong(monkeypatch):
+    monkeypatch.setattr(extraction.settings, "openai_api_key", "test-key")
+    provider = Mock()
+    provider.chat.completions.create.return_value.choices = [Mock(message=Mock(
+        content='{"vendorName":"Hartwell Industrial Tools","vatId":null,"totalCost":17000}',
+    ))]
+    monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=provider))
+    token = client.post(
+        "/auth/signin", json={"email": "requester@acme.com", "password": "demo1234"},
+    ).json()["access_token"]
+
+    response = client.post(
+        "/extraction",
+        json={"text": "Hartwell quote\nSubtotal $17,000.00\nTotal (gross) $18,402.50"},
+        headers=_auth(token),
+    )
+
+    assert response.status_code == 200
+    result = response.json()
+    assert result["success"] is True
+    assert result["data"]["vendorName"] == "Hartwell Industrial Tools"
+    assert result["data"]["totalCost"] == 18402.50
+    assert result["data"]["vatId"] == ""
+    assert "Tax ID" in result["missingFields"]
+
+    ambiguous = client.post(
+        "/extraction",
+        json={"text": "Grand total $18,402.50\nGrand total $20,000.00"},
+        headers=_auth(token),
+    ).json()
+    assert ambiguous["data"]["totalCost"] == 17000
 
 
 def test_commodity_groups_expanded():

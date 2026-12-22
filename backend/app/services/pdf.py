@@ -10,5 +10,5 @@ def extract_text(pdf_bytes: bytes) -> str:
     text-based PDFs.
     """
     reader = PdfReader(io.BytesIO(pdf_bytes))
-    pages = [page.extract_text() or "" for page in reader.pages]
+    pages = [page.extract_text(extraction_mode="layout") or "" for page in reader.pages]
     return "\n".join(pages)

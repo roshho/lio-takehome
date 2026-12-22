@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class PdfParseResponse(BaseModel):
@@ -32,6 +32,11 @@ class ExtractedVendorData(BaseModel):
     total_cost: float = Field(default=0, alias="totalCost")
     commodity_group_id: int | None = Field(default=None, alias="commodityGroupId")
     commodity_group_name: str | None = Field(default=None, alias="commodityGroupName")
+
+    @field_validator("title", "vendor_name", "vat_id", "department", mode="before")
+    @classmethod
+    def normalize_missing_text(cls, value):
+        return "" if value is None else value
 
 
 class ExtractionResponse(BaseModel):

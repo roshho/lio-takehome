@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 
 from openai import OpenAI
 from sqlalchemy import select
@@ -10,6 +11,12 @@ from app.models import CommodityGroup
 from app.schemas.extraction import ExtractedVendorData, ExtractionResponse
 
 logger = logging.getLogger(__name__)
+
+PRINTED_GRAND_TOTAL = re.compile(
+    r"^[ \t]*(?:grand total|total \((?:usd|gross)\))[ \t]*:?[ \t]*\$?"
+    r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 SYSTEM_PROMPT = (
     "You are a data extraction and classification specialist. Always respond with "
@@ -137,6 +144,10 @@ def extract_vendor_data(pdf_text: str, db: Session) -> ExtractionResponse:
     except Exception as exc:  # noqa: BLE001 — mirror the original catch-all
         logger.exception("Error extracting vendor data")
         return ExtractionResponse(success=False, error=str(exc))
+
+    printed_totals = {float(value.replace(",", "")) for value in PRINTED_GRAND_TOTAL.findall(pdf_text)}
+    if len(printed_totals) == 1:
+        extracted.total_cost = printed_totals.pop()
 
     # Check which fields are missing or empty (same rules as the original).
     missing_fields: list[str] = []

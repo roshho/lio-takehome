@@ -17,6 +17,7 @@ The browser uses `http://localhost:3200` by default. Set `LIO_BENCHMARK_URL` for
 ```sh
 npm --prefix benchmarks test -- --grep @smoke
 npm --prefix benchmarks test -- --grep @extraction
+npm --prefix benchmarks test -- --grep @quote-edits
 npm --prefix benchmarks test -- --grep @catalog
 LIO_BENCHMARK_CATALOG_INPUT=pdf npm --prefix benchmarks test -- --grep @catalog
 npm --prefix benchmarks test -- --grep @commodity
@@ -30,6 +31,7 @@ Each run replaces the reports under `artifacts/benchmark/`. Save that directory 
 | Workflow | Acceptance criteria |
 | --- | --- |
 | Vendor quotes | All five PDFs populate the form. The seller, source-backed tax ID, grand total, and actual priced lines match [the transcribed expectations](quotes.mjs). The report records the shown fields and flags disagreements individually. |
+| Quote edits | The form flags optional items for review. Description edits preserve the quoted total. Quantity changes and line removal update the subtotal while retaining the editable quote adjustment, and the corrected total is saved. |
 | Negotiated catalog prices | The Acme requester sees the seeded Hudson article `HUD-00001` for a USB-C dual 4K dock and its **$314** negotiated unit price. Walmart cannot see that Acme suggestion using the same input. The optional PDF path quotes **$389** so the quoted and negotiated prices can be distinguished. Use the path supported by the finished UI. |
 | Commodity rules | Upload three synthetic single-line quotes. Acme must select and save **Electrical Engineering** for nylon cable ties, **IT Hardware** for black printer toner, and **Office Supplies** for a small two-seat monthly software subscription. |
 | Optional approvals | A **$1,999.99** request skips the buyer queue and requires no buyer action. **$2,000.00** and **$2,000.01** enter the buyer queue and can be approved through the UI. |
@@ -46,11 +48,11 @@ node benchmarks/transcription.mjs pypdf poppler
 node benchmarks/transcription.mjs --text-dir /path/to/transcripts saved
 ```
 
-The full run uses the app's `pypdf` parser from `backend/.venv`, Poppler's `pdftotext -layout`, and Tesseract English OCR on pages rendered by `pdftoppm` at 200 DPI. `LIO_BENCHMARK_PYTHON` can point to another Python environment with the backend dependencies. To check text from another OCR or vision model, use UTF-8 files named after each source PDF with a `.txt` extension.
+The full run compares plain `pypdf` (`pypdf`), the app's parser from `backend/.venv` (`pypdf-layout`), Poppler's `pdftotext -layout`, and Tesseract English OCR on pages rendered by `pdftoppm` at 200 DPI. `LIO_BENCHMARK_PYTHON` can point to another Python environment with the backend dependencies. To check text from another OCR or vision model, use UTF-8 files named after each source PDF with a `.txt` extension.
 
-The runner writes per-quote evidence checks and elapsed milliseconds to `artifacts/transcription-benchmark.json`. It searches for the vendor, known tax ID, grand-total amount, and recognizable descriptions and amounts from the priced lines. A match confirms the text contains the evidence. Use the browser extraction checks to verify that the model assigns each value to the correct field, keeps amounts attached to the right line, and excludes alternative offers. When comparing models, keep the parser and fixture set fixed and save each browser report with its model and configuration. When comparing parsers, keep the extraction model fixed.
+The runner writes per-quote evidence checks, row checks, and elapsed milliseconds to `artifacts/transcription-benchmark.json`. It searches for the vendor, known tax ID, grand-total amount, and recognizable descriptions and amounts from the priced lines. The row check requires a recognizable description or item code and both printed prices, in order, on the same text line. It counts two price occurrences when the unit and extended prices are equal. Wrapped descriptions can still be interpretable to a model. Use the browser extraction checks to verify that the model assigns values to fields, preserves line-item associations, and excludes alternative offers. When comparing models, keep the parser and fixture set fixed and save each browser report with its model and configuration. When comparing parsers, keep the extraction model and prompt fixed.
 
-On the starter, `pypdf`, Poppler and Tesseract each found all 43 sampled pieces of evidence across the five quotes. The browser run reached the provider for all five vendor quotes and all three Acme cases, then received HTTP 401 for the configured key. Structured extraction and booking accuracy still need a baseline with working credentials.
+All four modes found all 43 sampled pieces of evidence across the five quotes. The starter's plain `pypdf` mode kept 2 of 10 priced rows together. `pypdf-layout` and Poppler kept 10 of 10 together, and Tesseract kept 6 of 10. On the Hartwell quote, plain mode puts the grinding machine's prices below its wrapped description. Layout mode puts the machine, quantity, and both prices on one line.
 
 ## Compare another tenant with the starter
 
