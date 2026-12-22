@@ -9,6 +9,8 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models import CommodityGroup
 from app.schemas.extraction import ExtractedVendorData, ExtractionResponse
+from app.data.acme_commodity_rules import EXTRA_COMMODITY_GROUPS
+from app.services.commodity_rules import apply_commodity_rules
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +118,9 @@ def _strip_markdown_fences(content: str) -> str:
     return cleaned
 
 
-def extract_vendor_data(pdf_text: str, db: Session) -> ExtractionResponse:
+def extract_vendor_data(
+    pdf_text: str, db: Session, organization_slug: str | None = None
+) -> ExtractionResponse:
     """Extract vendor data and classify commodity group in one AI call."""
     if not pdf_text or not pdf_text.strip():
         return ExtractionResponse(success=False, error="No text provided for extraction")
@@ -135,6 +139,11 @@ def extract_vendor_data(pdf_text: str, db: Session) -> ExtractionResponse:
             success=False,
             error="Failed to load commodity groups for classification",
         )
+
+    # Acme's own groups are only offered to Acme, so other tenants classify as before.
+    if organization_slug != "acme":
+        acme_only = {group_id for group_id, _, _ in EXTRA_COMMODITY_GROUPS}
+        commodity_groups = [g for g in commodity_groups if g.id not in acme_only]
 
     # Give the model the full commodity catalog so it has complete context to
     # pick the most accurate match in a single pass.
@@ -168,6 +177,8 @@ def extract_vendor_data(pdf_text: str, db: Session) -> ExtractionResponse:
     printed_totals = {float(value.replace(",", "")) for value in PRINTED_GRAND_TOTAL.findall(pdf_text)}
     if len(printed_totals) == 1:
         extracted.total_cost = printed_totals.pop()
+
+    apply_commodity_rules(organization_slug, extracted, commodity_groups)
 
     # Check which fields are missing or empty (same rules as the original).
     missing_fields: list[str] = []

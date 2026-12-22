@@ -3,6 +3,7 @@
 Run with: python -m pytest tests/ -q   (or plainly: python tests/test_smoke.py)
 """
 import io
+import json
 import uuid
 from pathlib import Path
 from unittest.mock import Mock
@@ -546,6 +547,54 @@ def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong
     assert ambiguous["data"]["totalCost"] == 17000
 
 
+def _extract_as(monkeypatch, email, description, model_group_id):
+    """Run /extraction as a tenant user with a mocked model answer; return (result, prompt)."""
+    monkeypatch.setattr(extraction.settings, "openai_api_key", "test-key")
+    provider = Mock()
+    answer = {
+        "vendorName": "Vendor", "vatId": "12-3456789", "department": "Ops", "title": "Item",
+        "orderLines": [{"positionDescription": description, "unitPrice": 10, "amount": 1,
+                        "unit": "piece", "totalPrice": 10}],
+        "totalCost": 10, "commodityGroupId": model_group_id, "commodityGroupName": "x",
+    }
+    provider.chat.completions.create.return_value.choices = [Mock(message=Mock(content=json.dumps(answer)))]
+    monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=provider))
+    token = _signin(email)
+    result = client.post("/extraction", json={"text": "Quote\nGrand total $10.00"}, headers=_auth(token)).json()
+    return result, provider.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+
+
+def test_acme_commodity_group_rules(monkeypatch):
+    groups = {g["name"]: g["id"] for g in client.get(
+        "/commodity-groups", headers=_auth(_signin("requester@acme.com"))).json()}
+    assert {"IT Hardware", "Office Supplies", "Electrical Engineering"} <= groups.keys()
+
+    # The model picked a generic group; Acme's rules win for cable ties and toner.
+    for text, expected in [
+        ("Nylon cable ties, 8 inch, 100-pack", "Electrical Engineering"),
+        ("Black laser printer toner cartridge", "IT Hardware"),
+    ]:
+        result, prompt = _extract_as(monkeypatch, "requester@acme.com", text, groups["Hardware"])
+        assert result["data"]["commodityGroupId"] == groups[expected], text
+        assert "IT Hardware" in prompt
+
+    # A small software subscription is booked under Office Supplies whatever the model said.
+    result, prompt = _extract_as(
+        monkeypatch, "requester@acme.com", "Small software subscription, 2 seats, monthly",
+        groups["Software"],
+    )
+    assert result["data"]["commodityGroupId"] == groups["Office Supplies"]
+
+    # Other tenants keep the generic behaviour and never see Acme's groups.
+    result, prompt = _extract_as(
+        monkeypatch, "admin@walmart.com", "Black laser printer toner cartridge", groups["Toner Cartridges"]
+    )
+    assert result["data"]["commodityGroupId"] == groups["Toner Cartridges"]
+    assert "IT Hardware" not in prompt and "Office Supplies" not in prompt
+    result, _ = _extract_as(monkeypatch, "admin@walmart.com", "Anything", groups["IT Hardware"])
+    assert result["data"]["commodityGroupId"] is None
+
+
 def test_commodity_groups_expanded():
     r = client.post("/auth/signup", json={"email": "cg@example.com", "password": "secret123"})
     token = r.json()["access_token"]
@@ -565,6 +614,9 @@ def test_commodity_groups_expanded():
         by_name.setdefault(g["name"], set()).add(g["category"])
     ambiguous = {n: c for n, c in by_name.items() if len(c) > 1}
     assert not ambiguous, f"names spanning multiple categories: {ambiguous}"
+
+    # Acme's booking groups exist
+    assert {"Electrical Engineering", "IT Hardware", "Office Supplies"} <= set(by_name)
 
 
 def _signin(email: str, password: str = "demo1234") -> str:
@@ -773,6 +825,37 @@ def test_article_suggestions_article_numbers_are_exact_and_case_insensitive(monk
     assert [a["article_number"] for a in _suggest(token, "hud-00001")["items"]] == ["HUD-00001"]
     assert _suggest(token, "HUD-99999")["total"] == 0
     assert _suggest(token, "   ")["total"] > 1000  # blank text falls back to plain catalog browsing
+
+
+QUOTE = """Benchmark Supply Company
+Vendor quotation | Reference BENCH-100
+Tax ID: 00-0000001 (synthetic)
+
+Description | Quantity | Unit | Unit Price (USD) | Extended Price (USD)
+{item} | 1 | {unit} | {price} | {price}
+
+Grand total (USD): {price}
+"""
+
+
+@needs_openai
+@pytest.mark.parametrize(
+    ("item", "unit", "price", "group"),
+    [
+        ("Nylon cable ties, 8 inch, 100-pack", "pack", "18.00", "Electrical Engineering"),
+        ("Black laser printer toner cartridge", "piece", "86.00", "IT Hardware"),
+        ("Small software subscription, 2 seats, monthly", "subscription", "24.00", "Office Supplies"),
+    ],
+)
+def test_acme_extraction_books_required_commodity_groups(item, unit, price, group):
+    # Real model call through the endpoint: Acme's rules decide the group, whatever the model says.
+    text = QUOTE.format(item=item, unit=unit, price=price)
+    r = client.post("/extraction", json={"text": text}, headers=_auth(_signin("requester@acme.com")))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["success"], body
+    assert body["data"]["commodityGroupName"] == group
+    assert "Commodity Group" not in (body.get("missingFields") or [])
 
 
 def test_seed_is_idempotent():
