@@ -3,11 +3,11 @@
 Run with: python -m pytest tests/ -q   (or plainly: python tests/test_smoke.py)
 """
 import io
-import re
 import uuid
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
@@ -493,7 +493,8 @@ def test_activity_log_and_document():
     client.delete(f"/requests/{rid}", headers=_auth(admin))
 
 
-def test_extraction_without_api_key():
+def test_extraction_without_api_key(monkeypatch):
+    monkeypatch.setattr(extraction.settings, "openai_api_key", None)
     r = client.post("/auth/signup", json={"email": "ex@example.com", "password": "secret123"})
     token = r.json()["access_token"]
 
@@ -684,59 +685,86 @@ def test_article_suggestions_without_embeddings_match_words_numbers_and_specs(mo
     assert _suggest(other, "docking station")["total"] == 0
 
 
-def test_article_suggestions_use_embeddings_for_synonyms(monkeypatch):
-    def fake_embed(texts):  # one axis for "laptop/notebook", one for everything else
-        return [[1.0, 0.0] if re.search(r"laptop|notebook", t, re.I) else [0.0, 1.0] for t in texts]
+needs_openai = pytest.mark.skipif(
+    not article_search.settings.openai_api_key, reason="OPENAI_API_KEY is required for real embeddings"
+)
 
-    monkeypatch.setattr(article_search.settings, "openai_api_key", "test")
-    monkeypatch.setattr(article_search, "_embed", fake_embed)
+
+def _fresh_embedding_state() -> None:
     article_search._vectors.clear()
     article_search._query_vector.cache_clear()
-    token = _signin("admin@acme.com")
 
+
+@needs_openai
+def test_article_suggestions_use_real_embeddings_for_synonyms_and_typos():
+    _fresh_embedding_state()
+    token = _signin("admin@acme.com")
+    laptops = {
+        'Business laptop 14" i5 / 16 GB / 512 GB SSD',
+        'Business laptop 14" i7 / 32 GB / 1 TB SSD',
+        'Business laptop 13" ultralight / 16 GB / 1 TB',
+        'Business laptop 15" Ryzen 7 / 16 GB / 512 GB',
+    }
+
+    # "notebook" and "solid-state drive" never appear in the catalog; specs still narrow to one laptop
     page = _suggest(token, "14-inch business notebook i5 16 GB 512 GB solid-state drive")
     assert page["limited"] is False
-    assert [a["description"] for a in page["items"]][0] == 'Business laptop 14" i5 / 16 GB / 512 GB SSD'
     assert {a["description"] for a in page["items"]} == {'Business laptop 14" i5 / 16 GB / 512 GB SSD'}
+    assert "HUD-00004" in {a["article_number"] for a in page["items"]}
 
-    # the request vendor breaks ties between articles that share a description
-    suppliers = {a["supplier_name"] for a in _suggest(token, "notebook", limit=100)["items"]}
-    vendor = sorted(suppliers)[-1]
-    assert _suggest(token, "notebook", vendor=vendor)["items"][0]["supplier_name"] == vendor
+    # a bare synonym ranks every laptop above anything else
+    page = _suggest(token, "notebook", limit=100)
+    assert {a["description"] for a in page["items"][:40]} == laptops
+
+    # typo plus specs, and a different phrase for the same need
+    assert {a["description"] for a in _suggest(token, "USB-C dual 4K dokcing station")["items"]} == {
+        "Docking station USB-C, dual 4K"
+    }
+    # the monitor shares USB-C and 4K but is not a dock: specs filter, product words rank
+    assert {a["description"] for a in _suggest(token, "dock USB-C dual 4K")["items"]} == {
+        "Docking station USB-C, dual 4K"
+    }
+    assert any(
+        a["description"].startswith("Toner cartridge") for a in _suggest(token, "printer ink")["items"]
+    )
+    assert _suggest(token, "banana")["total"] == 0
+
+    # the request vendor wins ties between articles that share a description
+    suppliers = sorted({a["supplier_name"] for a in _suggest(token, "notebook", limit=100)["items"]})
+    assert len(suppliers) > 1
+    assert _suggest(token, "notebook", vendor=suppliers[-1])["items"][0]["supplier_name"] == suppliers[-1]
 
     # embeddings are stored once per distinct description
     with TestingSession() as db:
-        stored = db.scalar(select(func.count()).select_from(ArticleEmbedding))
-    assert 0 < stored < 400
+        assert 0 < db.scalar(select(func.count()).select_from(ArticleEmbedding)) < 400
 
 
-def test_article_suggestions_degrade_when_embeddings_fail_and_reuse_stored_vectors(monkeypatch):
-    calls = []
-
-    def failing_embed(texts):
-        calls.append(texts)
-        raise RuntimeError("provider down")
-
-    monkeypatch.setattr(article_search.settings, "openai_api_key", "test")
-    monkeypatch.setattr(article_search, "_embed", failing_embed)
-    article_search._vectors.clear()
-    article_search._query_vector.cache_clear()
+@needs_openai
+def test_article_suggestions_reuse_stored_embeddings():
+    _fresh_embedding_state()
     token = _signin("admin@acme.com")
+    first = _suggest(token, "docking station")
+    assert first["limited"] is False
+    with TestingSession() as db:
+        stored = db.scalar(select(func.count()).select_from(ArticleEmbedding))
 
-    page = _suggest(token, "docking station")
-    assert calls and page["limited"] is True  # word matches still returned, flagged as limited
-    assert {a["description"] for a in page["items"]} >= {"Docking station USB-C, dual 4K"}
-
-    # once vectors exist, repeated lookups embed only the query, never the catalog again
-    monkeypatch.setattr(article_search, "_embed", lambda texts: [[1.0, 0.0] for _ in texts])
+    # Drop the in-process cache and break the API key. The query text is cached, so the catalog
+    # vectors can only come from the database: no OpenAI call is possible, and none is needed.
     article_search._vectors.clear()
-    article_search._query_vector.cache_clear()
-    assert _suggest(token, "docking station")["limited"] is False
-    embedded = []
-    monkeypatch.setattr(article_search, "_embed", lambda texts: embedded.append(texts) or [[1.0, 0.0] for _ in texts])
-    article_search._vectors.clear()  # force a reload from the database
-    assert _suggest(token, "docking stations")["limited"] is False
-    assert embedded == [["docking stations"]]
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(article_search.settings, "openai_api_key", "sk-invalid")
+        assert _suggest(token, "docking station") == first
+    with TestingSession() as db:
+        assert db.scalar(select(func.count()).select_from(ArticleEmbedding)) == stored
+
+
+def test_article_suggestions_fall_back_to_words_when_openai_rejects_the_call(monkeypatch):
+    _fresh_embedding_state()
+    # A real request with a bad key: OpenAI answers 401 (or the network is down). Both degrade.
+    monkeypatch.setattr(article_search.settings, "openai_api_key", "sk-invalid")
+    page = _suggest(_signin("admin@acme.com"), "docking station")
+    assert page["limited"] is True
+    assert {a["description"] for a in page["items"]} >= {"Docking station USB-C, dual 4K"}
 
 
 def test_article_suggestions_article_numbers_are_exact_and_case_insensitive(monkeypatch):

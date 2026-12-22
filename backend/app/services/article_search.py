@@ -167,7 +167,9 @@ def suggest_articles(
     if settings.openai_api_key:
         try:
             vectors = ensure_embeddings(db, {a.description for a in candidates})
-            query_vector = _query_vector(_normalize(remainder))
+            # Specs are already enforced above; embedding them would pull in unrelated items that share them.
+            product_text = SPEC.sub(" ", _normalize(remainder))
+            query_vector = _query_vector(product_text if _words(product_text) else _normalize(remainder))
         except Exception:  # noqa: BLE001 — any provider failure degrades to word matching
             logger.exception("Embedding lookup failed; using word matching only")
             query_vector = None

@@ -38,7 +38,7 @@ export function CatalogSuggestions({ description, vendor }: { description: strin
   if (total === 0) return <p className="mt-3 text-xs text-gray-500">No catalog matches.</p>;
 
   return (
-    <div className="mt-3 rounded-md bg-gray-50 p-3" aria-label="Catalog suggestions">
+    <div className="mt-3 rounded-md bg-gray-50 p-3" role="region" aria-label="Catalog suggestions">
       <p className="mb-2 text-xs font-medium text-gray-600">
         {total} catalog {total === 1 ? 'match' : 'matches'} with negotiated prices
         {pages[0]?.limited && ' (word matches only; semantic search is unavailable)'}

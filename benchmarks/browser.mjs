@@ -18,7 +18,7 @@ export const vendorField = (page) => page.getByLabel(/vendor name/i);
 export const groupField = (page) => page.getByRole('combobox', { name: /commodity group/i })
   .or(page.locator('form select').filter({ has: page.getByRole('option', { name: 'Select a commodity group' }) }));
 export const orderLineHeading = (page) => page.getByRole('heading', { name: /^Line \d+$/ });
-const orderLineField = (line, label) => line.getByText(label, { exact: true }).locator('..').locator('input');
+export const orderLineField = (line, label) => line.getByText(label, { exact: true }).locator('..').locator('input');
 
 export async function uploadQuote(page, file, name) {
   const upload = page.locator('form input[type=file]');

@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     """Application configuration, loaded from environment variables / .env."""
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=(".env", "../.env"), env_file_encoding="utf-8", extra="ignore"
     )
 
     # Database
