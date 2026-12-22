@@ -1,0 +1,12 @@
+{
+  "name": "lio-case-benchmark",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "report": "playwright show-report ../artifacts/benchmark/report"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

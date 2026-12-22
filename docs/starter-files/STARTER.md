@@ -10,6 +10,8 @@ Work in the Acme Corp tenant. Use the [case brief](FDE-Case-Study.md) for the or
 
 ## Customer requirements
 
+Run the [browser benchmark](../../benchmarks/README.md) against the finished app to check these requirements.
+
 - [ ] **Reliable PDF extraction.** Compare the results for all five sample quotes before and after the change. Capture remaining failures or uncertain fields.
 - [ ] **Negotiated catalog prices.** Suggest matching articles from the requester's organization when creating a request. Check that the suggestions show the negotiated prices and that articles from other tenants stay isolated.
 - [ ] **Acme commodity groups.** Verify that cable ties map to Electrical Engineering, printer toner to IT Hardware, and small software subscriptions to Office Supplies. Check that the change preserves other tenants' categorisation.
