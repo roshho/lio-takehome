@@ -27,3 +27,4 @@ class ArticlePage(BaseModel):
     total: int
     limit: int
     offset: int
+    limited: bool = False  # suggestions fell back to word matching

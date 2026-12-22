@@ -3,6 +3,7 @@
 Run with: python -m pytest tests/ -q   (or plainly: python tests/test_smoke.py)
 """
 import io
+import re
 import uuid
 from pathlib import Path
 from unittest.mock import Mock
@@ -15,9 +16,9 @@ from sqlalchemy.pool import StaticPool
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
-from app.models import Article, CommodityGroup, RequestActivity, Supplier
+from app.models import Article, ArticleEmbedding, CommodityGroup, RequestActivity, Supplier
 from app.seed import seed
-from app.services import extraction
+from app.services import article_search, extraction
 
 # ---------------------------------------------------------------------------
 # Test database (in-memory SQLite) + commodity group seed
@@ -643,6 +644,70 @@ def test_articles_catalog_paginated_and_searchable():
     other = _signin("admin@walmart.com")
     assert client.get("/articles/count", headers=_auth(other)).json()["count"] == 0
     assert client.get("/articles", headers=_auth(other)).json()["total"] == 0
+
+
+def _suggest(token: str, text: str, **params) -> dict:
+    r = client.get("/articles", params={"suggest": text, **params}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_article_suggestions_without_embeddings_match_words_numbers_and_specs(monkeypatch):
+    monkeypatch.setattr(article_search.settings, "openai_api_key", None)
+    token = _signin("admin@acme.com")
+
+    page = _suggest(token, "HUD-00001")
+    assert [a["article_number"] for a in page["items"]] == ["HUD-00001"]
+    assert page["items"][0]["unit_price"] == "314.00" and page["items"][0]["supplier_name"]
+    assert page["limited"] is False
+
+    # words in any order, one typo, partial typing; explicit specs must all be present
+    for text in ("dual 4K dock USB-C", "USB-C dual 4K dokcing station", "HUD-00001 Docking station USB-C, dual 4K"):
+        page = _suggest(token, text)
+        assert {a["description"] for a in page["items"]} == {"Docking station USB-C, dual 4K"}, text
+        assert page["limited"] is True
+    broad = _suggest(token, "dock")
+    assert {a["description"] for a in broad["items"]} >= {
+        "Docking station Thunderbolt 4", "Docking station USB-C, 90 W PD", "Docking station USB-C, dual 4K",
+    }
+    assert _suggest(token, "dual 4K dock USB-C 90 W")["total"] == 0
+
+    # pagination covers every qualifying result
+    first = _suggest(token, "dock", limit=5)
+    rest = _suggest(token, "dock", limit=5, offset=5)
+    assert len(first["items"]) == 5 and first["total"] == broad["total"]
+    assert {a["id"] for a in first["items"]}.isdisjoint(a["id"] for a in rest["items"])
+
+    # another tenant never sees Acme's articles
+    other = _signin("admin@walmart.com")
+    assert _suggest(other, "HUD-00001")["total"] == 0
+    assert _suggest(other, "docking station")["total"] == 0
+
+
+def test_article_suggestions_use_embeddings_for_synonyms(monkeypatch):
+    def fake_embed(texts):  # one axis for "laptop/notebook", one for everything else
+        return [[1.0, 0.0] if re.search(r"laptop|notebook", t, re.I) else [0.0, 1.0] for t in texts]
+
+    monkeypatch.setattr(article_search.settings, "openai_api_key", "test")
+    monkeypatch.setattr(article_search, "_embed", fake_embed)
+    article_search._vectors.clear()
+    article_search._query_vector.cache_clear()
+    token = _signin("admin@acme.com")
+
+    page = _suggest(token, "14-inch business notebook i5 16 GB 512 GB solid-state drive")
+    assert page["limited"] is False
+    assert [a["description"] for a in page["items"]][0] == 'Business laptop 14" i5 / 16 GB / 512 GB SSD'
+    assert {a["description"] for a in page["items"]} == {'Business laptop 14" i5 / 16 GB / 512 GB SSD'}
+
+    # the request vendor breaks ties between articles that share a description
+    suppliers = {a["supplier_name"] for a in _suggest(token, "notebook", limit=100)["items"]}
+    vendor = sorted(suppliers)[-1]
+    assert _suggest(token, "notebook", vendor=vendor)["items"][0]["supplier_name"] == vendor
+
+    # embeddings are stored once per distinct description
+    with TestingSession() as db:
+        stored = db.scalar(select(func.count()).select_from(ArticleEmbedding))
+    assert 0 < stored < 400
 
 
 def test_seed_is_idempotent():
