@@ -81,10 +81,11 @@ def _validate_commodity_group(db: Session, commodity_group_id: int) -> None:
 
 
 def _enforce_required_fields(
-    organization: Organization, payload: RequestCreate | RequestUpdate
+    db: Session, organization_id: uuid.UUID, payload: RequestCreate | RequestUpdate
 ) -> None:
     """Enforce the org's configurable required fields (see OrganizationSettings)."""
-    required = (organization.settings or {}).get("required_fields", [])
+    org = db.get(Organization, organization_id)
+    required = (org.settings or {}).get("required_fields", []) if org else []
     missing = [field for field in required if not getattr(payload, field, None)]
     if missing:
         raise HTTPException(
@@ -211,7 +212,7 @@ def create_request(
     db: Session = Depends(get_db),
 ) -> RequestOut:
     _validate_commodity_group(db, payload.commodity_group_id)
-    _enforce_required_fields(membership.organization, payload)
+    _enforce_required_fields(db, membership.organization_id, payload)
 
     # Vendor fields are already cleaned up during extraction, so we can persist
     # them directly here.
@@ -258,7 +259,7 @@ def update_request(
 ) -> RequestOut:
     request = _get_org_request(db, request_id, membership.organization_id, lock=True)
     _validate_commodity_group(db, payload.commodity_group_id)
-    _enforce_required_fields(membership.organization, payload)
+    _enforce_required_fields(db, membership.organization_id, payload)
 
     changed = _changed_fields(request, payload)
 

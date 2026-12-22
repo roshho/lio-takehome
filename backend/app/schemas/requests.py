@@ -26,7 +26,7 @@ class RequestCreate(BaseModel):
     vendor_name: str = Field(alias="vendorName")
     vat_id: str | None = Field(default=None, alias="vatId")
     commodity_group_id: int = Field(alias="commodityGroupId")
-    total_cost: float = Field(alias="totalCost", allow_inf_nan=False)
+    total_cost: float = Field(alias="totalCost", ge=0, allow_inf_nan=False)
     department: str | None = None
     order_lines: list[OrderLineIn] = Field(alias="orderLines", min_length=1)
 
@@ -37,7 +37,7 @@ class RequestUpdate(BaseModel):
     vendor_name: str = Field(alias="vendorName")
     vat_id: str | None = Field(default=None, alias="vatId")
     commodity_group_id: int = Field(alias="commodityGroupId")
-    total_cost: float = Field(alias="totalCost", allow_inf_nan=False)
+    total_cost: float = Field(alias="totalCost", ge=0, allow_inf_nan=False)
     department: str | None = None
     order_lines: list[OrderLineIn] = Field(alias="orderLines")
 

@@ -936,6 +936,10 @@ def test_acme_approval_threshold_uses_final_total():
         assert response.json()["total_cost"] >= 2000
         assert response.json()["approval_status"] == "pending"
 
+    # a negative total must not be a way around approval
+    response = client.post("/requests", json={**payload, "totalCost": -5}, headers=acme)
+    assert response.status_code == 422, response.text
+
     response = client.post("/requests", json=payload, headers=walmart)
     assert response.status_code == 201, response.text
     assert response.json()["approval_status"] == "pending"

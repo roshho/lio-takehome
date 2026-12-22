@@ -916,6 +916,7 @@
             "type": "string"
           },
           "totalCost": {
+            "minimum": 0.0,
             "title": "Totalcost",
             "type": "number"
           },
@@ -1165,6 +1166,7 @@
             "type": "string"
           },
           "totalCost": {
+            "minimum": 0.0,
             "title": "Totalcost",
             "type": "number"
           },
