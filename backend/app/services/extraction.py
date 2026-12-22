@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import uuid
 from itertools import combinations
 
 from openai import OpenAI
@@ -10,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.config import settings
 from app.models import CommodityGroup
 from app.schemas.extraction import ExtractedVendorData, ExtractionResponse
-from app.services.commodity_rules import apply_commodity_rules, offered_groups
+from app.services.commodity_rules import apply_booking_examples, apply_commodity_rules, offered_groups
 
 logger = logging.getLogger(__name__)
 
@@ -154,7 +155,10 @@ def _strip_markdown_fences(content: str) -> str:
 
 
 def extract_vendor_data(
-    pdf_text: str, db: Session, organization_settings: dict | None = None
+    pdf_text: str,
+    db: Session,
+    organization_settings: dict | None = None,
+    organization_id: uuid.UUID | None = None,
 ) -> ExtractionResponse:
     """Extract vendor data and classify commodity group in one AI call."""
     if not pdf_text or not pdf_text.strip():
@@ -211,7 +215,8 @@ def extract_vendor_data(
         extracted.total_cost = printed_totals.pop()
 
     _drop_unquoted_lines(pdf_text, extracted)
-    apply_commodity_rules(organization_settings, extracted, commodity_groups)
+    if not apply_commodity_rules(organization_settings, extracted, commodity_groups):
+        apply_booking_examples(db, organization_id, organization_settings, extracted, commodity_groups)
 
     # Check which fields are missing or empty (same rules as the original).
     missing_fields: list[str] = []

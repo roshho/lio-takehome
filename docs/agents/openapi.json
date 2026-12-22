@@ -152,6 +152,39 @@
         "title": "Body_upload_document_requests__request_id__document_put",
         "type": "object"
       },
+      "CommodityExample": {
+        "additionalProperties": false,
+        "description": "A known booking: lines that read like ``text`` are booked under ``group`` (a commodity group name).",
+        "properties": {
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "max_total": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total"
+          },
+          "text": {
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "group"
+        ],
+        "title": "CommodityExample",
+        "type": "object"
+      },
       "CommodityGroupOut": {
         "properties": {
           "category": {
@@ -771,6 +804,13 @@
               }
             ],
             "title": "Approval Threshold"
+          },
+          "commodity_examples": {
+            "items": {
+              "$ref": "#/components/schemas/CommodityExample"
+            },
+            "title": "Commodity Examples",
+            "type": "array"
           },
           "commodity_rules": {
             "items": {

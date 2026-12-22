@@ -1059,6 +1059,9 @@ def test_approval_threshold_and_commodity_rules_are_per_organization(monkeypatch
         {"approval_threshold": -1},
         {"commodity_rules": [{"pattern": "(", "group": "Software"}]},
         {"commodity_rules": [{"pattern": "pallet", "group": "No Such Group"}]},
+        {"commodity_examples": [{"text": "pallet", "group": "No Such Group"}]},
+        {"commodity_examples": [{"text": "", "group": "Software"}]},
+        {"commodity_examples": [{"text": "pallet", "group": "Software", "max_total": -1}]},
     ):
         assert client.patch(settings_url, json=bad, headers=_auth(token)).status_code == 422, bad
 
@@ -1102,7 +1105,9 @@ def test_org_settings_required_fields():
     # Default settings: nothing extra required.
     r = client.get("/organizations/me/settings", headers=_auth(token))
     assert r.status_code == 200
-    assert r.json() == {"required_fields": [], "approval_threshold": None, "commodity_rules": []}
+    assert r.json() == {
+        "required_fields": [], "approval_threshold": None, "commodity_rules": [], "commodity_examples": [],
+    }
 
     base_payload = {
         "requestorName": "S", "titleShortDescription": "T", "vendorName": "V",

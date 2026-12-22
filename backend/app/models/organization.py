@@ -6,6 +6,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     String,
     Text,
     UniqueConstraint,
@@ -72,6 +73,8 @@ class OrganizationInvite(Base, CreatedAtMixin):
     __tablename__ = "organization_invites"
     __table_args__ = (
         UniqueConstraint("organization_id", "email", name="uq_org_invite_email"),
+        # Matches migration 0001: a unique constraint (column) plus a plain lookup index.
+        Index("ix_organization_invites_token", "token"),
         CheckConstraint(
             "role IN ('admin', 'buyer', 'requester')", name="ck_org_invite_role"
         ),
@@ -86,7 +89,7 @@ class OrganizationInvite(Base, CreatedAtMixin):
     invited_by: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), nullable=False
     )
-    token: Mapped[str] = mapped_column(Text, unique=True, nullable=False, index=True)
+    token: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
     expires_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )

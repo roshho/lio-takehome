@@ -97,7 +97,7 @@ def update_settings(
 ) -> OrganizationSettings:
     org = db.get(Organization, membership.organization_id)
     changes = payload.model_dump(exclude_unset=True)
-    names = {rule["group"] for rule in changes.get("commodity_rules", [])}
+    names = {item["group"] for key in ("commodity_rules", "commodity_examples") for item in changes.get(key, [])}
     known = set(db.scalars(select(CommodityGroup.name).where(CommodityGroup.name.in_(names))))
     if names - known:
         raise HTTPException(

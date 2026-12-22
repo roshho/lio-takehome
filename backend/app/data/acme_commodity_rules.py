@@ -21,4 +21,10 @@ ACME_SETTINGS: dict = {
         # "small" is not defined in the brief, so Acme must confirm; this reuses the $2,000 line.
         {"pattern": SOFTWARE_SUBSCRIPTION, "group": "Office Supplies", "max_total": 2000},
     ],
+    # The same confirmed bookings, matched by embedding similarity for wordings the rules miss.
+    "commodity_examples": [
+        {"text": "Nylon cable ties, 8 inch, 100-pack", "group": "Electrical Engineering"},
+        {"text": "Black laser printer toner cartridge", "group": "IT Hardware"},
+        {"text": "Small software subscription, 2 seats, monthly", "group": "Office Supplies", "max_total": 2000},
+    ],
 }

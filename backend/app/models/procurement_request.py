@@ -6,13 +6,16 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     LargeBinary,
     Numeric,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, CreatedAtMixin, TimestampMixin
@@ -29,6 +32,7 @@ class ProcurementRequest(Base, TimestampMixin):
             "approval_status IN ('pending', 'approved', 'rejected', 'not_required')",
             name="ck_procurement_request_approval_status",
         ),
+        Index("ix_procurement_requests_created_at", text("created_at DESC")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
@@ -116,7 +120,7 @@ class RequestActivity(Base, CreatedAtMixin):
     )
     action: Mapped[str] = mapped_column(String, nullable=False)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
-    detail: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    detail: Mapped[dict | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"), nullable=True)
 
 
 class RequestDocument(Base, CreatedAtMixin):
