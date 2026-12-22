@@ -26,7 +26,7 @@ class ProcurementRequest(Base, TimestampMixin):
             name="ck_procurement_request_status",
         ),
         CheckConstraint(
-            "approval_status IN ('pending', 'approved', 'rejected')",
+            "approval_status IN ('pending', 'approved', 'rejected', 'not_required')",
             name="ck_procurement_request_approval_status",
         ),
     )
@@ -49,7 +49,7 @@ class ProcurementRequest(Base, TimestampMixin):
     # Status tracking
     status: Mapped[str] = mapped_column(String, nullable=False, default="open", index=True)
 
-    # Approval: every request needs sign-off by a buyer or admin.
+    # A buyer or admin decides requests that require approval.
     approval_status: Mapped[str] = mapped_column(
         String, nullable=False, default="pending", index=True
     )

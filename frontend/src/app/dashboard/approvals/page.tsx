@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import * as api from '@/lib/api';
+import { approvalStatusDisplay } from '@/lib/utils';
 import { Button, Alert } from '@/components/base';
 import type { ProcurementRequestWithDetails } from '@/types/database';
 
@@ -133,11 +134,10 @@ export default function ApprovalsPage() {
         )}
       </div>
 
-      {/* Recently decided */}
       {decided.length > 0 && (
         <div className="lio-card overflow-hidden">
           <div className="p-6 border-b border-line">
-            <h2 className="text-xl font-semibold tracking-tight text-ink">Recently decided</h2>
+            <h2 className="text-xl font-semibold tracking-tight text-ink">Recent approval outcomes</h2>
           </div>
           <div className="divide-y divide-line">
             {decided.map((request) => (
@@ -153,12 +153,10 @@ export default function ApprovalsPage() {
                 </div>
                 <span
                   className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-full ${
-                    request.approval_status === 'approved'
-                      ? 'bg-green-100 text-green-800'
-                      : 'bg-red-100 text-red-700'
+                    approvalStatusDisplay[request.approval_status].color
                   }`}
                 >
-                  {request.approval_status}
+                  {approvalStatusDisplay[request.approval_status].label}
                 </span>
               </div>
             ))}

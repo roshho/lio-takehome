@@ -432,9 +432,9 @@ def test_activity_log_and_document():
     payload = {
         "requestorName": "Alex Admin", "titleShortDescription": "Chairs",
         "vendorName": "FurnitureCo", "vatId": "12-0000001", "commodityGroupId": 15,
-        "totalCost": 500.0, "department": "Ops",
+        "totalCost": 2500.0, "department": "Ops",
         "orderLines": [
-            {"positionDescription": "Chair", "unitPrice": 250, "amount": 2, "unit": "pc", "totalPrice": 500}
+            {"positionDescription": "Chair", "unitPrice": 1250, "amount": 2, "unit": "pc", "totalPrice": 2500}
         ],
     }
     rid = client.post("/requests", json=payload, headers=_auth(admin)).json()["id"]
@@ -442,14 +442,14 @@ def test_activity_log_and_document():
     # edit two fields -> one 'updated' activity naming those fields
     updated = dict(payload)
     updated["title"] = "Office Chairs"
-    updated["totalCost"] = 600.0
+    updated["totalCost"] = 3000.0
     updated["orderLines"] = [
-        {"positionDescription": "Chair", "unitPrice": 300, "amount": 2, "unit": "pc", "totalPrice": 600}
+        {"positionDescription": "Chair", "unitPrice": 1500, "amount": 2, "unit": "pc", "totalPrice": 3000}
     ]
     # RequestUpdate uses "title" (not titleShortDescription)
     updated = {
         "requestorName": "Alex Admin", "title": "Office Chairs", "vendorName": "FurnitureCo",
-        "vatId": "12-0000001", "commodityGroupId": 15, "totalCost": 600.0, "department": "Ops",
+        "vatId": "12-0000001", "commodityGroupId": 15, "totalCost": 3000.0, "department": "Ops",
         "orderLines": updated["orderLines"],
     }
     r = client.put(f"/requests/{rid}", json=updated, headers=_auth(admin))
@@ -706,7 +706,7 @@ def test_approval_flow_with_roles():
     r = client.post("/requests", json=payload, headers=_auth(requester))
     assert r.status_code == 201, r.text
     request_id = r.json()["id"]
-    # every new request starts pending
+    # This request exceeds Acme's threshold and starts pending.
     assert r.json()["approval_status"] == "pending"
     assert r.json()["approved_by"] is None
 
@@ -761,6 +761,54 @@ def test_approval_flow_with_roles():
     # cleanup: remove the demo-org requests this test created
     for rid in (request_id, second_id):
         client.delete(f"/requests/{rid}", headers=_auth(admin))
+
+
+def test_acme_approval_threshold_uses_final_total():
+    acme = _auth(_signin("requester@acme.com"))
+    buyer = _auth(_signin("buyer@acme.com"))
+    walmart = _auth(_signin("admin@walmart.com"))
+    payload = {
+        "requestorName": "Rene Requester",
+        "titleShortDescription": "Office worktable",
+        "vendorName": "TechSupply",
+        "vatId": "99-9999999",
+        "commodityGroupId": 31,
+        "totalCost": 1999.99,
+        "department": "Engineering",
+        "orderLines": [
+            {"positionDescription": "Table", "unitPrice": 1900, "amount": 1, "unit": "pc", "totalPrice": 1900}
+        ],
+    }
+
+    response = client.post("/requests", json=payload, headers=acme)
+    assert response.status_code == 201, response.text
+    request = response.json()
+    assert request["approval_status"] == "not_required"
+    assert request["approved_by"] is None
+    assert request["approved_at"] is None
+    url = f"/requests/{request['id']}"
+    activity = client.get(f"{url}/activity", headers=acme).json()
+    policy_event, = [event for event in activity if event["action"] == "approval_requirement_changed"]
+    assert policy_event["actor_id"] is None
+    assert policy_event["detail"] == {"from": "pending", "to": "not_required"}
+    assert client.patch(f"{url}/approval", json={"decision": "approved"}, headers=buyer).status_code == 409
+
+    update = {**payload, "title": payload["titleShortDescription"]}
+    response = client.put(url, json={**update, "totalCost": 2000}, headers=acme)
+    assert response.status_code == 200, response.text
+    assert response.json()["approval_status"] == "pending"
+    response = client.put(url, json=update, headers=acme)
+    assert response.json()["approval_status"] == "not_required"
+
+    for total in (1999.996, 2000, 2000.01):
+        response = client.post("/requests", json={**payload, "totalCost": total}, headers=acme)
+        assert response.status_code == 201, response.text
+        assert response.json()["total_cost"] >= 2000
+        assert response.json()["approval_status"] == "pending"
+
+    response = client.post("/requests", json=payload, headers=walmart)
+    assert response.status_code == 201, response.text
+    assert response.json()["approval_status"] == "pending"
 
 
 def test_org_settings_required_fields():

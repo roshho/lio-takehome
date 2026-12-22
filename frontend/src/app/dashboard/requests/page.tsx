@@ -6,17 +6,12 @@ import * as api from '@/lib/api';
 import { Alert } from '@/components/base';
 import type { ProcurementRequestWithDetails } from '@/types/database';
 import { useCommodityGroups } from '@/lib/hooks/useCommodityGroups';
+import { approvalStatusDisplay } from '@/lib/utils';
 
 const STATUS_BADGE: Record<string, string> = {
   open: 'bg-green-100 text-green-800',
   in_progress: 'bg-amber-100 text-amber-800',
   closed: 'bg-ink-800/[0.08] text-ink/70',
-};
-
-const APPROVAL_BADGE: Record<string, string> = {
-  approved: 'bg-green-100 text-green-800',
-  rejected: 'bg-red-100 text-red-700',
-  pending: 'bg-amber-100 text-amber-800',
 };
 
 const titleCase = (s: string) =>
@@ -169,10 +164,10 @@ export default function RequestsPage() {
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span
                         className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${
-                          APPROVAL_BADGE[request.approval_status]
+                          approvalStatusDisplay[request.approval_status].color
                         }`}
                       >
-                        {titleCase(request.approval_status)}
+                        {approvalStatusDisplay[request.approval_status].label}
                       </span>
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm font-medium text-ink">

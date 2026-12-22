@@ -35,7 +35,9 @@ Development happens in the **Acme Corp** organization, which has one of each rol
 | `buyer@acme.com` | buyer | approve requests |
 | `requester@acme.com` | requester | create & track requests |
 
-Every request needs approval by a buyer or admin (see the **Approvals** tab).
+Acme requests below $2,000 in final total show **Approval not required**.
+Acme requests at or above $2,000 and requests from other tenants go to a buyer
+or admin in the **Approvals** tab.
 
 Other tenants exist to show the multi-tenant setup — **Walmart, Schaeffler,
 Siemens, BMW** — each with an admin at `admin@<company>.com` (same password).
