@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from itertools import combinations
 
 from openai import OpenAI
 from sqlalchemy import select
@@ -19,6 +20,14 @@ PRINTED_GRAND_TOTAL = re.compile(
     r"([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})[ \t]*$",
     re.IGNORECASE | re.MULTILINE,
 )
+
+PRINTED_ITEMS_SUBTOTAL = re.compile(
+    r"^[ \t]*(?:items?[ \t]+subtotal(?:[ \t]*\(net\))?|items[ \t]*\(net\)|subtotal(?:[ \t]*\(net\))?|net total)"
+    r"[ \t]*:?[ \t]*\$?((?:\d{1,3}(?:,\d{3})+|\d+)\.\d{2})[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+# Charges stay as lines even when the printed subtotal leaves them out.
+EXTRA_CHARGE = re.compile(r"shipping|freight|delivery|transport|handling|tax|recycl", re.IGNORECASE)
 
 SYSTEM_PROMPT = (
     "You are a data extraction and classification specialist. Always respond with "
@@ -107,6 +116,31 @@ Return ONLY valid JSON in this exact format (no markdown, no code blocks):
 }}"""
 
 
+def _drop_unquoted_lines(pdf_text: str, extracted: ExtractedVendorData) -> None:
+    """Drop optional lines the model kept, found by reconciling lines with the printed items subtotal.
+
+    The model sometimes keeps an optional or alternative item. When the lines overshoot the printed
+    subtotal and exactly one smallest set of lines explains the excess to the cent, those lines are
+    not part of the base offer.
+    """
+    subtotals = {round(float(v.replace(",", "")) * 100) for v in PRINTED_ITEMS_SUBTOTAL.findall(pdf_text)}
+    if len(subtotals) != 1:
+        return
+    lines = extracted.order_lines
+    excess = sum(round(line.total_price * 100) for line in lines) - subtotals.pop()
+    if excess <= 0:
+        return
+    candidates = [i for i, line in enumerate(lines) if not EXTRA_CHARGE.search(line.position_description)]
+    # shortcut: looks for up to 3 dropped lines, raise the limit if a quote has more optional items.
+    for size in range(1, min(len(candidates), 3) + 1):
+        found = [c for c in combinations(candidates, size)
+                 if sum(round(lines[i].total_price * 100) for i in c) == excess]
+        if found:
+            if len(found) == 1:
+                extracted.order_lines = [line for i, line in enumerate(lines) if i not in found[0]]
+            return
+
+
 def _strip_markdown_fences(content: str) -> str:
     cleaned = content.strip()
     if cleaned.startswith("```json"):
@@ -178,6 +212,7 @@ def extract_vendor_data(
     if len(printed_totals) == 1:
         extracted.total_cost = printed_totals.pop()
 
+    _drop_unquoted_lines(pdf_text, extracted)
     if not apply_commodity_rules(organization_slug, extracted, commodity_groups):
         apply_booking_examples(db, organization_slug, extracted, commodity_groups)
 

@@ -18,6 +18,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.models import Article, ArticleEmbedding, CommodityGroup, RequestActivity, Supplier
+from app.schemas.extraction import ExtractedVendorData, OrderLineData
 from app.seed import seed
 from app.services import article_search, extraction
 
@@ -545,6 +546,35 @@ def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong
         headers=_auth(token),
     ).json()
     assert ambiguous["data"]["totalCost"] == 17000
+
+
+def _drop(quote_text, lines):
+    data = ExtractedVendorData(
+        order_lines=[OrderLineData(position_description=d, unit_price=t, amount=1, total_price=t)
+                     for d, t in lines]
+    )
+    extraction._drop_unquoted_lines(quote_text, data)
+    return [(line.position_description, line.total_price) for line in data.order_lines]
+
+
+def test_extraction_drops_optional_line_the_model_kept():
+    from app.services.pdf import extract_text
+
+    quote = extract_text(Path("../data/quotes/QT-4120-Cust-14918.pdf").read_bytes())  # real supplied quote
+    base = [("Moss Art Panel", 715.26), ("Logo integration horizontal", 622.0)]
+    logo = ("Logo integration vertical", 430.0)
+    # the model kept the optional $430 logo: the printed items subtotal ($1,337.26) exposes it
+    assert _drop(quote, [*base, logo]) == base
+    # a correct extraction is left alone
+    assert _drop(quote, base) == base
+    # charges are never dropped
+    shipping = ("Shipping", 430.0)
+    assert _drop(quote, [*base, shipping]) == [*base, shipping]
+    # two different lines explain the excess equally well, so nothing is dropped
+    tie = [("Moss Art Panel", 715.26), ("Logo integration horizontal", 622.0), ("Logo integration vertical", 622.0)]
+    assert _drop(quote, tie) == tie
+    # no printed subtotal, nothing to reconcile against
+    assert _drop("Quote\nGrand total $10.00", [*base, logo]) == [*base, logo]
 
 
 def test_commodity_groups_expanded():
