@@ -25,7 +25,7 @@ npm --prefix benchmarks test -- --grep @commodity
 LIO_BENCHMARK_BONUS=1 npm --prefix benchmarks test -- --grep @bonus
 ```
 
-Each run replaces the reports under `artifacts/benchmark/`. Save that directory elsewhere before another invocation if you want to compare runs. The HTML report includes failed steps, screenshots, traces, and JSON attachments containing browser observations. Open it with `npm --prefix benchmarks run report` or read the machine-readable `artifacts/benchmark/results.json`.
+Each run replaces the reports under `artifacts/benchmark/`. Set `LIO_BENCHMARK_ARTIFACTS` to a different absolute folder when two runs may overlap; sharing one folder makes both fail with `ENOENT` errors. Save that directory elsewhere before another invocation if you want to compare runs. The HTML report includes failed steps, screenshots, traces, and JSON attachments containing browser observations. Open it with `npm --prefix benchmarks run report` or read the machine-readable `artifacts/benchmark/results.json`.
 
 ## What to look for
 
