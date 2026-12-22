@@ -1,0 +1,4 @@
+name: lio-procurement-app
+
+include:
+  - docker/compose.yaml
