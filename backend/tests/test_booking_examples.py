@@ -1,4 +1,4 @@
-"""Acme's embedded booking examples: confirmed bookings first, saved Acme requests as extras."""
+"""Embedded booking examples: an organization's configured examples first, its saved requests as extras."""
 import uuid
 
 import pytest
@@ -7,22 +7,21 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import settings
-from app.data.acme_commodity_rules import EXTRA_COMMODITY_GROUPS
+from app.data.acme_commodity_rules import ACME_SETTINGS, EXTRA_COMMODITY_GROUPS
 from app.db.base import Base
-from app.models import CommodityGroup, Organization, OrderLine, ProcurementRequest, User
+from app.models import CommodityGroup, OrderLine, Organization, ProcurementRequest, User
 from app.schemas.extraction import ExtractedVendorData, OrderLineData
 from app.services import commodity_rules
-from app.services.commodity_rules import apply_booking_examples
+from app.services.commodity_rules import apply_booking_examples, apply_commodity_rules, offered_groups
 
 KEYWORDS = ["tie", "toner", "subscription", "goggles"]
+ORG, OTHER_ORG, USER = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+SETTINGS = {"commodity_examples": ACME_SETTINGS["commodity_examples"]}
 
 
 def fake_embeddings(db, texts):
     """One axis per keyword, so a text is 'close' to an example only when they share the keyword."""
     return {t: [1.0 if k in t.lower() else 0.0 for k in KEYWORDS] + [0.5] for t in texts}
-
-
-_ACME, _USER = uuid.uuid4(), uuid.uuid4()
 
 
 @pytest.fixture
@@ -35,12 +34,10 @@ def db(monkeypatch):
                          CommodityGroup(id=31, category="Information Technology", name="Software"),
                          CommodityGroup(id=77, category="Safety", name="Protective Equipment"),
                          *(CommodityGroup(id=i, category=c, name=n) for i, c, n in EXTRA_COMMODITY_GROUPS)])
-        session.add_all([Organization(id=_ACME, name="Acme", slug="acme"), User(id=_USER, email="a@acme.com", hashed_password="x")])
+        session.add_all([Organization(id=ORG, name="Org", slug="org"), Organization(id=OTHER_ORG, name="Other", slug="other"),
+                         User(id=USER, email="a@example.com", hashed_password="x")])
         session.commit()
         yield session
-
-
-GROUPS = lambda db: db.query(CommodityGroup).all()  # noqa: E731
 
 
 def quote(*descriptions: str, total: float = 100.0) -> ExtractedVendorData:
@@ -48,46 +45,53 @@ def quote(*descriptions: str, total: float = 100.0) -> ExtractedVendorData:
     return ExtractedVendorData(order_lines=lines, total_cost=total, commodity_group_id=31, commodity_group_name="Software")
 
 
-def save_request(db, description: str, group_id: int, approval_status="approved") -> None:
-    request = ProcurementRequest(user_id=_USER, organization_id=_ACME, requestor_name="R", title="T", vendor_name="V",
+def save_request(db, description: str, group_id: int, approval_status="approved", organization=ORG) -> None:
+    request = ProcurementRequest(user_id=USER, organization_id=organization, requestor_name="R", title="T", vendor_name="V",
                                  commodity_group_id=group_id, approval_status=approval_status, status="open")
     request.order_lines = [OrderLine(position_description=description, unit_price=1, amount=1, unit="pc", total_price=1, line_order=1)]
     db.add(request)
     db.commit()
 
 
-def book(db, data, slug="acme"):
-    apply_booking_examples(db, slug, data, GROUPS(db))
+def book(db, data, org_settings=SETTINGS, organization=ORG):
+    apply_booking_examples(db, organization, org_settings, data, db.query(CommodityGroup).all())
     return data.commodity_group_name
 
 
 @pytest.mark.parametrize(
     ("line", "total", "group"),
     [
-        ("Zip tie assortment", 100, "Electrical Engineering"),  # the keyword rule would miss "zip tie"
+        ("Zip tie assortment", 100, "Electrical Engineering"),  # a keyword rule would miss "zip tie"
         ("HP 26A toner", 100, "IT Hardware"),
         ("Cloud notes subscription, 4 seats", 30, "Office Supplies"),
         ("Cloud notes subscription, 400 seats", 45000, "Software"),  # not small: the model's choice stays
         ("Office chair", 100, "Software"),  # nothing close
     ],
 )
-def test_closest_confirmed_booking_decides(db, line, total, group):
+def test_closest_configured_example_decides(db, line, total, group):
     assert book(db, quote(line, total=total)) == group
 
 
-def test_only_acme_is_booked(db):
-    assert book(db, quote("Zip tie assortment"), slug="walmart") == "Software"
-    assert book(db, quote("Zip tie assortment"), slug=None) == "Software"
+def test_only_organizations_with_examples_are_booked(db):
+    assert book(db, quote("Zip tie assortment"), org_settings={}) == "Software"
+    assert book(db, quote("Zip tie assortment"), org_settings=None) == "Software"
+    save_request(db, "Safety goggles", 77, organization=OTHER_ORG)
+    assert book(db, quote("Anti-fog goggles"), org_settings={}, organization=OTHER_ORG) == "Software"
 
 
 def test_conflicting_lines_keep_the_models_choice(db):
     assert book(db, quote("Zip tie assortment", "HP 26A toner")) == "Software"
 
 
-def test_saved_acme_requests_extend_the_examples(db):
+def test_saved_requests_extend_the_examples(db):
     assert book(db, quote("Anti-fog goggles")) == "Software"
     save_request(db, "Safety goggles", 77)
     assert book(db, quote("Anti-fog goggles")) == "Protective Equipment"
+
+
+def test_saved_requests_of_other_organizations_are_not_learned(db):
+    save_request(db, "Safety goggles", 77, organization=OTHER_ORG)
+    assert book(db, quote("Anti-fog goggles")) == "Software"
 
 
 def test_rejected_requests_are_not_learned(db):
@@ -95,7 +99,7 @@ def test_rejected_requests_are_not_learned(db):
     assert book(db, quote("Anti-fog goggles")) == "Software"
 
 
-def test_saved_requests_never_override_confirmed_bookings(db):
+def test_saved_requests_never_override_configured_examples(db):
     save_request(db, "Printer toner cartridge", 31)  # a wrong past booking
     assert book(db, quote("HP 26A toner")) == "IT Hardware"
 
@@ -106,6 +110,20 @@ def test_embedding_failure_keeps_the_models_choice(db, monkeypatch):
 
     monkeypatch.setattr(commodity_rules, "ensure_embeddings", fail)
     assert book(db, quote("Zip tie assortment")) == "Software"
+
+
+def test_rules_report_whether_they_booked(db):
+    groups = db.query(CommodityGroup).all()
+    rules = {"commodity_rules": [{"pattern": r"\btoner\b", "group": "IT Hardware"}]}
+    assert apply_commodity_rules(rules, quote("toner cartridge"), groups) is True
+    assert apply_commodity_rules(rules, quote("Zip tie assortment"), groups) is False
+    assert apply_commodity_rules(None, quote("toner cartridge"), groups) is False
+
+
+def test_groups_used_only_by_examples_are_offered(db):
+    groups = db.query(CommodityGroup).all()
+    names = lambda s: {g.name for g in offered_groups(groups, s)}  # noqa: E731
+    assert "IT Hardware" in names(SETTINGS) and "IT Hardware" not in names({})
 
 
 @pytest.mark.skipif(not settings.openai_api_key, reason="OPENAI_API_KEY is required for real embeddings")

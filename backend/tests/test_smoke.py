@@ -597,8 +597,10 @@ def test_commodity_groups_expanded():
     ambiguous = {n: c for n, c in by_name.items() if len(c) > 1}
     assert not ambiguous, f"names spanning multiple categories: {ambiguous}"
 
-    # Acme's booking groups exist
-    assert {"Electrical Engineering", "IT Hardware", "Office Supplies"} <= set(by_name)
+    # Acme's booking groups are offered to Acme only; this user has no organization.
+    assert "Electrical Engineering" in by_name and not {"IT Hardware", "Office Supplies"} & set(by_name)
+    acme = client.get("/commodity-groups", headers=_auth(_signin("requester@acme.com"))).json()
+    assert {"Electrical Engineering", "IT Hardware", "Office Supplies"} <= {g["name"] for g in acme}
 
 
 def _signin(email: str, password: str = "demo1234") -> str:
@@ -1020,6 +1022,74 @@ def test_acme_approval_threshold_uses_final_total():
     assert response.json()["approval_status"] == "pending"
 
 
+def test_approval_threshold_and_commodity_rules_are_per_organization(monkeypatch):
+    token = client.post(
+        "/auth/signup", json={"email": "rules@example.com", "password": "secret123"}
+    ).json()["access_token"]
+    client.post("/organizations", json={"name": "Rules Co", "slug": "rules-co"}, headers=_auth(token))
+    groups = {g["name"]: g["id"] for g in client.get("/commodity-groups", headers=_auth(token)).json()}
+    settings_url = "/organizations/me/settings"
+
+    def create(total):
+        body = {
+            "requestorName": "R", "titleShortDescription": "T", "vendorName": "V", "vatId": "",
+            "commodityGroupId": 31, "totalCost": total, "department": "",
+            "orderLines": [{"positionDescription": "x", "unitPrice": total, "amount": 1, "unit": "pc",
+                            "totalPrice": total}],
+        }
+        r = client.post("/requests", json=body, headers=_auth(token))
+        assert r.status_code == 201, r.text
+        return r.json()["approval_status"]
+
+    # A new organization has no policy: everything needs approval, and Acme's groups are hidden.
+    assert create(50) == "pending"
+    assert "IT Hardware" not in groups and "Office Supplies" not in groups
+
+    # Its own threshold applies to it alone.
+    r = client.patch(settings_url, json={"approval_threshold": 100}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert (create(99.99), create(100)) == ("not_required", "pending")
+
+    # Editing another setting keeps the threshold.
+    client.patch(settings_url, json={"required_fields": ["department"]}, headers=_auth(token))
+    assert client.get(settings_url, headers=_auth(token)).json()["approval_threshold"] == 100
+
+    # Invalid policy is rejected.
+    for bad in (
+        {"approval_threshold": -1},
+        {"commodity_rules": [{"pattern": "(", "group": "Software"}]},
+        {"commodity_rules": [{"pattern": "pallet", "group": "No Such Group"}]},
+        {"commodity_examples": [{"text": "pallet", "group": "No Such Group"}]},
+        {"commodity_examples": [{"text": "", "group": "Software"}]},
+        {"commodity_examples": [{"text": "pallet", "group": "Software", "max_total": -1}]},
+    ):
+        assert client.patch(settings_url, json=bad, headers=_auth(token)).status_code == 422, bad
+
+    # A rule books the group for this organization, and only this one.
+    rule = {"pattern": r"\bpallets?\b", "group": "IT Hardware", "max_total": 500}
+    assert client.patch(settings_url, json={"commodity_rules": [rule]}, headers=_auth(token)).status_code == 200
+    mine = {g["name"]: g["id"] for g in client.get("/commodity-groups", headers=_auth(token)).json()}
+    assert "IT Hardware" in mine and "Office Supplies" not in mine
+
+    monkeypatch.setattr(extraction.settings, "openai_api_key", "test-key")
+
+    def extract_as(who, description, total):
+        answer = {"vendorName": "V", "totalCost": total, "commodityGroupId": groups["Software"],
+                  "orderLines": [{"positionDescription": description, "unitPrice": total, "amount": 1,
+                                  "unit": "pc", "totalPrice": total}]}
+        provider = Mock()
+        provider.chat.completions.create.return_value.choices = [Mock(message=Mock(content=json.dumps(answer)))]
+        monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=provider))
+        return client.post("/extraction", json={"text": "Quote"}, headers=_auth(who)).json()["data"]["commodityGroupId"]
+
+    assert extract_as(token, "Euro pallets", 400) == mine["IT Hardware"]
+    assert extract_as(token, "Euro pallets", 600) == groups["Software"]  # above max_total
+    assert extract_as(_signin("admin@walmart.com"), "Euro pallets", 400) == groups["Software"]
+    # Acme's own rules still apply to Acme.
+    acme = _signin("requester@acme.com")
+    assert extract_as(acme, "Nylon cable ties", 20) == groups["Electrical Engineering"]
+
+
 def test_org_settings_required_fields():
     # Fresh org (settings default to empty).
     r = client.post(
@@ -1035,7 +1105,9 @@ def test_org_settings_required_fields():
     # Default settings: nothing extra required.
     r = client.get("/organizations/me/settings", headers=_auth(token))
     assert r.status_code == 200
-    assert r.json() == {"required_fields": []}
+    assert r.json() == {
+        "required_fields": [], "approval_threshold": None, "commodity_rules": [], "commodity_examples": [],
+    }
 
     base_payload = {
         "requestorName": "S", "titleShortDescription": "T", "vendorName": "V",

@@ -1,6 +1,6 @@
 import uuid
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import ForeignKey, Index, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
@@ -10,9 +10,11 @@ class User(Base, TimestampMixin):
     """Authentication record. Replaces Supabase's ``auth.users`` table."""
 
     __tablename__ = "users"
+    # Matches migration 0001: a unique constraint plus a plain lookup index.
+    __table_args__ = (Index("ix_users_email", "email"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    email: Mapped[str] = mapped_column(String, unique=True, nullable=False, index=True)
+    email: Mapped[str] = mapped_column(String, unique=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String, nullable=False)
 
     profile: Mapped["Profile"] = relationship(
