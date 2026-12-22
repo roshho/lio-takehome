@@ -19,4 +19,16 @@ KEYWORD_RULES: dict[str, str] = {
     "IT Hardware": r"\btoner\b",
 }
 SMALL_SUBSCRIPTION_GROUP = "Office Supplies"
+
+# Confirmed bookings (the brief), embedded and matched against quote lines the keyword rules miss:
+# (description, booked group name, only while the quote total is below this limit).
+BOOKING_EXAMPLES: list[tuple[str, str, float | None]] = [
+    ("Nylon cable ties, 8 inch, 100-pack", "Electrical Engineering", None),
+    ("Black laser printer toner cartridge", "IT Hardware", None),
+    ("Small software subscription, 2 seats, monthly", SMALL_SUBSCRIPTION_GROUP, SMALL_SUBSCRIPTION_LIMIT),
+]
+# shortcut: cosine cut-off calibrated with text-embedding-3-small on the three bookings (matches 0.58+,
+# unrelated lines under 0.47, near neighbours such as ink cartridges up to 0.67); recalibrate on a model change.
+MIN_BOOKING_SIMILARITY = 0.55
+SAVED_EXAMPLE_LIMIT = 500  # newest saved Acme order lines used as extra examples
 SOFTWARE_SUBSCRIPTION = r"\bsoftware\b.*\bsubscriptions?\b|\bsubscriptions?\b.*\bsoftware\b"

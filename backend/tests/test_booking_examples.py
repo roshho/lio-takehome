@@ -1,0 +1,127 @@
+"""Acme's embedded booking examples: confirmed bookings first, saved Acme requests as extras."""
+import uuid
+
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.core.config import settings
+from app.data.acme_commodity_rules import EXTRA_COMMODITY_GROUPS
+from app.db.base import Base
+from app.models import CommodityGroup, Organization, OrderLine, ProcurementRequest, User
+from app.schemas.extraction import ExtractedVendorData, OrderLineData
+from app.services import commodity_rules
+from app.services.commodity_rules import apply_booking_examples
+
+KEYWORDS = ["tie", "toner", "subscription", "goggles"]
+
+
+def fake_embeddings(db, texts):
+    """One axis per keyword, so a text is 'close' to an example only when they share the keyword."""
+    return {t: [1.0 if k in t.lower() else 0.0 for k in KEYWORDS] + [0.5] for t in texts}
+
+
+_ACME, _USER = uuid.uuid4(), uuid.uuid4()
+
+
+@pytest.fixture
+def db(monkeypatch):
+    monkeypatch.setattr(commodity_rules, "ensure_embeddings", fake_embeddings)
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with sessionmaker(bind=engine, expire_on_commit=False)() as session:
+        session.add_all([CommodityGroup(id=11, category="Facility Management", name="Electrical Engineering"),
+                         CommodityGroup(id=31, category="Information Technology", name="Software"),
+                         CommodityGroup(id=77, category="Safety", name="Protective Equipment"),
+                         *(CommodityGroup(id=i, category=c, name=n) for i, c, n in EXTRA_COMMODITY_GROUPS)])
+        session.add_all([Organization(id=_ACME, name="Acme", slug="acme"), User(id=_USER, email="a@acme.com", hashed_password="x")])
+        session.commit()
+        yield session
+
+
+GROUPS = lambda db: db.query(CommodityGroup).all()  # noqa: E731
+
+
+def quote(*descriptions: str, total: float = 100.0) -> ExtractedVendorData:
+    lines = [OrderLineData(position_description=d, total_price=total / len(descriptions)) for d in descriptions]
+    return ExtractedVendorData(order_lines=lines, total_cost=total, commodity_group_id=31, commodity_group_name="Software")
+
+
+def save_request(db, description: str, group_id: int, approval_status="approved") -> None:
+    request = ProcurementRequest(user_id=_USER, organization_id=_ACME, requestor_name="R", title="T", vendor_name="V",
+                                 commodity_group_id=group_id, approval_status=approval_status, status="open")
+    request.order_lines = [OrderLine(position_description=description, unit_price=1, amount=1, unit="pc", total_price=1, line_order=1)]
+    db.add(request)
+    db.commit()
+
+
+def book(db, data, slug="acme"):
+    apply_booking_examples(db, slug, data, GROUPS(db))
+    return data.commodity_group_name
+
+
+@pytest.mark.parametrize(
+    ("line", "total", "group"),
+    [
+        ("Zip tie assortment", 100, "Electrical Engineering"),  # the keyword rule would miss "zip tie"
+        ("HP 26A toner", 100, "IT Hardware"),
+        ("Cloud notes subscription, 4 seats", 30, "Office Supplies"),
+        ("Cloud notes subscription, 400 seats", 45000, "Software"),  # not small: the model's choice stays
+        ("Office chair", 100, "Software"),  # nothing close
+    ],
+)
+def test_closest_confirmed_booking_decides(db, line, total, group):
+    assert book(db, quote(line, total=total)) == group
+
+
+def test_only_acme_is_booked(db):
+    assert book(db, quote("Zip tie assortment"), slug="walmart") == "Software"
+    assert book(db, quote("Zip tie assortment"), slug=None) == "Software"
+
+
+def test_conflicting_lines_keep_the_models_choice(db):
+    assert book(db, quote("Zip tie assortment", "HP 26A toner")) == "Software"
+
+
+def test_saved_acme_requests_extend_the_examples(db):
+    assert book(db, quote("Anti-fog goggles")) == "Software"
+    save_request(db, "Safety goggles", 77)
+    assert book(db, quote("Anti-fog goggles")) == "Protective Equipment"
+
+
+def test_rejected_requests_are_not_learned(db):
+    save_request(db, "Safety goggles", 77, approval_status="rejected")
+    assert book(db, quote("Anti-fog goggles")) == "Software"
+
+
+def test_saved_requests_never_override_confirmed_bookings(db):
+    save_request(db, "Printer toner cartridge", 31)  # a wrong past booking
+    assert book(db, quote("HP 26A toner")) == "IT Hardware"
+
+
+def test_embedding_failure_keeps_the_models_choice(db, monkeypatch):
+    def fail(*_):
+        raise RuntimeError("embeddings unavailable")
+
+    monkeypatch.setattr(commodity_rules, "ensure_embeddings", fail)
+    assert book(db, quote("Zip tie assortment")) == "Software"
+
+
+@pytest.mark.skipif(not settings.openai_api_key, reason="OPENAI_API_KEY is required for real embeddings")
+@pytest.mark.parametrize(
+    ("line", "total", "group"),
+    [
+        ("Zip ties 12 inch black, 500 pcs", 40, "Electrical Engineering"),
+        ("Tie wraps 200mm nylon", 40, "Electrical Engineering"),
+        ("Brother TN-760 toner", 90, "IT Hardware"),
+        ("Monthly SaaS subscription, 3 seats", 30, "Office Supplies"),
+        ("Enterprise software licence, 500 seats", 45000, "Software"),
+        ("Office chair, ergonomic", 200, "Software"),
+        ("USB-C cable 2m", 12, "Software"),
+        ("Grinding machine HW-GS 450", 15000, "Software"),
+    ],
+)
+def test_real_embeddings_match_the_calibrated_threshold(db, monkeypatch, line, total, group):
+    monkeypatch.undo()  # use the real ensure_embeddings
+    assert book(db, quote(line, total=total)) == group

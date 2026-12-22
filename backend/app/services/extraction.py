@@ -10,7 +10,7 @@ from app.core.config import settings
 from app.models import CommodityGroup
 from app.schemas.extraction import ExtractedVendorData, ExtractionResponse
 from app.data.acme_commodity_rules import EXTRA_COMMODITY_GROUPS
-from app.services.commodity_rules import apply_commodity_rules
+from app.services.commodity_rules import apply_booking_examples, apply_commodity_rules
 
 logger = logging.getLogger(__name__)
 
@@ -178,7 +178,8 @@ def extract_vendor_data(
     if len(printed_totals) == 1:
         extracted.total_cost = printed_totals.pop()
 
-    apply_commodity_rules(organization_slug, extracted, commodity_groups)
+    if not apply_commodity_rules(organization_slug, extracted, commodity_groups):
+        apply_booking_examples(db, organization_slug, extracted, commodity_groups)
 
     # Check which fields are missing or empty (same rules as the original).
     missing_fields: list[str] = []
