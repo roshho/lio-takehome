@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
@@ -50,9 +51,9 @@ def _load_request_options():
 
 
 def _get_org_request(
-    db: Session, request_id: uuid.UUID, organization_id: uuid.UUID
+    db: Session, request_id: uuid.UUID, organization_id: uuid.UUID, *, lock: bool = False
 ) -> ProcurementRequest:
-    request = db.scalar(
+    query = (
         select(ProcurementRequest)
         .options(*_load_request_options())
         # Refresh already-loaded relationships (e.g. after an update commit).
@@ -62,6 +63,7 @@ def _get_org_request(
             ProcurementRequest.organization_id == organization_id,
         )
     )
+    request = db.scalar(query.with_for_update() if lock else query)
     if request is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -95,7 +97,7 @@ def _enforce_required_fields(
 def _log_activity(
     db: Session,
     request_id: uuid.UUID,
-    actor_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
     action: str,
     summary: str,
     detail: dict | None = None,
@@ -109,6 +111,40 @@ def _log_activity(
             detail=detail,
         )
     )
+
+
+def _apply_approval_policy(
+    db: Session, request: ProcurementRequest, organization: Organization
+) -> None:
+    """Waive buyer approval below the organization's threshold; no threshold means every request needs it."""
+    threshold = (organization.settings or {}).get("approval_threshold")
+    if request.approval_status in ("approved", "rejected"):
+        return
+    if threshold is None and request.approval_status != "not_required":
+        return
+
+    db.flush()
+    db.refresh(request, attribute_names=["total_cost"])
+    if threshold is not None and request.total_cost is not None and request.total_cost < Decimal(str(threshold)):
+        approval_status = "not_required"
+        summary = f"Approval not required: the total is below the ${threshold:,.2f} threshold"
+    else:
+        approval_status = "pending"
+        summary = "Buyer approval required" + (
+            f": the total is at or above the ${threshold:,.2f} threshold" if threshold is not None
+            else " by the organization's policy"
+        )
+
+    if request.approval_status != approval_status:
+        _log_activity(
+            db,
+            request.id,
+            None,
+            "approval_requirement_changed",
+            summary,
+            {"from": request.approval_status, "to": approval_status},
+        )
+        request.approval_status = approval_status
 
 
 def _order_lines_signature(lines) -> list[tuple]:
@@ -137,7 +173,7 @@ def _changed_fields(request: ProcurementRequest, payload: RequestUpdate) -> list
         changed.append("vat_id")
     if request.commodity_group_id != payload.commodity_group_id:
         changed.append("commodity_group_id")
-    if float(request.total_cost or 0) != float(payload.total_cost or 0):
+    if request.total_cost is None or float(request.total_cost) != payload.total_cost:
         changed.append("total_cost")
     if (request.department or "") != (payload.department or ""):
         changed.append("department")
@@ -213,6 +249,7 @@ def create_request(
     db.add(request)
     db.flush()
     _log_activity(db, request.id, membership.user_id, "created", "Request created")
+    _apply_approval_policy(db, request, membership.organization)
     db.commit()
 
     request = _get_org_request(db, request.id, membership.organization_id)
@@ -226,7 +263,7 @@ def update_request(
     membership: OrganizationMember = Depends(get_current_membership),
     db: Session = Depends(get_db),
 ) -> RequestOut:
-    request = _get_org_request(db, request_id, membership.organization_id)
+    request = _get_org_request(db, request_id, membership.organization_id, lock=True)
     _validate_commodity_group(db, payload.commodity_group_id)
     _enforce_required_fields(db, membership.organization_id, payload)
 
@@ -263,6 +300,8 @@ def update_request(
             f"Updated {', '.join(labels)}",
             {"changed_fields": changed},
         )
+    if "total_cost" in changed:
+        _apply_approval_policy(db, request, membership.organization)
     db.commit()
 
     request = _get_org_request(db, request_id, membership.organization_id)
@@ -302,12 +341,16 @@ def decide_approval(
     db: Session = Depends(get_db),
 ) -> RequestOut:
     """Approve or reject a pending request (buyers and admins only)."""
-    request = _get_org_request(db, request_id, membership.organization_id)
+    request = _get_org_request(db, request_id, membership.organization_id, lock=True)
 
     if request.approval_status != "pending":
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Request has already been {request.approval_status}.",
+            detail=(
+                "This request does not require approval."
+                if request.approval_status == "not_required"
+                else f"Request has already been {request.approval_status}."
+            ),
         )
 
     request.approval_status = payload.decision

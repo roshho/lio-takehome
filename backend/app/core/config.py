@@ -9,22 +9,22 @@ class Settings(BaseSettings):
     """Application configuration, loaded from environment variables / .env."""
 
     model_config = SettingsConfigDict(
-        env_file=".env", env_file_encoding="utf-8", extra="ignore"
+        env_file=(".env", "../.env"), env_file_encoding="utf-8", extra="ignore"
     )
 
     # Database
     database_url: str = "postgresql+psycopg://asklio:asklio@localhost:5432/asklio"
 
     # Auth
-    jwt_secret: str = "change-me-in-production"
+    jwt_secret: str = "change-me-in-production-dev-only-0123456789"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60 * 24 * 7  # 7 days
 
     # OpenAI
     openai_api_key: str | None = None
-    # gpt-4o-mini keeps extraction snappy — latency matters on the upload flow,
-    # and larger models were noticeably slower without a real quality gain.
-    openai_model: str = "gpt-4o-mini"
+    # gpt-4o-mini misread the vendor and optional rows on 2 of the 5 sample quotes at any
+    # temperature; gpt-4.1-mini was clean on all of them.
+    openai_model: str = "gpt-4.1-mini"
 
     # CORS — NoDecode lets us accept a plain comma-separated string instead of
     # the JSON list pydantic-settings would otherwise demand from env vars.

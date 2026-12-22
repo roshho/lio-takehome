@@ -57,7 +57,7 @@ export type ProcurementRequest = {
   commodity_group_id: number | null;
   department: string | null;
   status: 'open' | 'in_progress' | 'closed';
-  approval_status: 'pending' | 'approved' | 'rejected';
+  approval_status: 'pending' | 'approved' | 'rejected' | 'not_required';
   approved_by: string | null;
   approved_at: string | null;
   total_cost: number | null;

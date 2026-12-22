@@ -1,6 +1,8 @@
 services:
   db:
-    image: postgres:16-alpine
+    build:
+      context: .
+      dockerfile: db.Dockerfile
     environment:
       POSTGRES_USER: asklio
       POSTGRES_PASSWORD: asklio
@@ -21,9 +23,9 @@ services:
       dockerfile: ../docker/backend.Dockerfile
     environment:
       DATABASE_URL: postgresql+psycopg://asklio:asklio@db:5432/asklio
-      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-in-production}
+      JWT_SECRET: ${JWT_SECRET:-dev-only-secret-change-in-production-0123456789}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
       CORS_ORIGINS: http://localhost:3200
     depends_on:
       db:

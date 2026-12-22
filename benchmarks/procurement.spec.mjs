@@ -1,0 +1,183 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { errors, expect, test } from '@playwright/test';
+import {
+  addManualLine, attachJson, createRequest, groupField, groupLabel, makeQuotePdf,
+  openRequestForm, selectedGroup, signIn, titleField, uploadQuote, vendorField,
+} from './browser.mjs';
+
+const uniqueTitle = (title) => `[Case benchmark ${randomUUID().slice(0, 8)}] ${title}`;
+const baselinePath = process.env.LIO_BENCHMARK_COMMODITY_BASELINE;
+
+test('@smoke the Acme requester can open a blank request', async ({ page }) => {
+  await signIn(page);
+  await openRequestForm(page);
+  await expect(vendorField(page)).toHaveValue('');
+  await expect(page.locator('form input[type=file]')).toBeEnabled();
+  await expect(groupField(page).getByRole('option', { name: /Electrical Engineering/ }).first()).toHaveCount(1);
+});
+
+// Ground truth from backend/app/data/articles.py. The supplied catalog belongs to Acme.
+const dock = { article: 'HUD-00001', description: 'Docking station USB-C, dual 4K', vendor: 'Hudson Systems Inc.', usd: 314 };
+const dockMatch = /HUD-00001|Docking station USB-C, dual 4K/i;
+const dockSuggestion = (page) => page.getByText(dockMatch).filter({ visible: true });
+
+async function enterDock(page) {
+  await openRequestForm(page);
+  if (process.env.LIO_BENCHMARK_CATALOG_INPUT === 'pdf') {
+    const name = 'catalog-dock.pdf';
+    const file = await makeQuotePdf(page.context().browser(), name,
+      `${dock.article} ${dock.description}`, '389.00', 'piece', dock.vendor);
+    await uploadQuote(page, file, name);
+    return;
+  }
+  await vendorField(page).fill(dock.vendor);
+  await titleField(page).fill('USB-C dual 4K docking station');
+  await addManualLine(page, { description: dock.description, quantity: 2 });
+}
+
+test('@catalog Acme sees the matched article and its negotiated unit price', async ({ page }, testInfo) => {
+  await signIn(page);
+  await enterDock(page);
+
+  const price = new RegExp(String.raw`(?:USD\s*\$?|\$)\s*${dock.usd}(?:\.00)?(?![\d.])`, 'i');
+  let resultText;
+  await expect.poll(async () => {
+    const contexts = await dockSuggestion(page).evaluateAll((matches) => matches.flatMap((match) => {
+      const text = [];
+      for (let element = match; element && !['FORM', 'MAIN', 'BODY'].includes(element.tagName);
+        element = element.parentElement) {
+        const contents = element.innerText;
+        if (contents && contents.length <= 500) text.push(contents);
+      }
+      return text;
+    }));
+    resultText = contexts.find((context) => price.test(context));
+    return resultText;
+  }, { message: `Visible suggestion for ${dock.article} showing its negotiated price of $${dock.usd}` }).toBeDefined();
+  await attachJson(testInfo, 'catalog suggestion', { expected: dock, observed: resultText });
+});
+
+test('@catalog Walmart does not see the Acme article suggestion', async ({ page }) => {
+  await signIn(page, 'admin@walmart.com');
+  await enterDock(page);
+
+  // Allow a debounced or asynchronous suggestion to appear before judging its absence.
+  let appeared = false;
+  try {
+    await dockSuggestion(page).first().waitFor({ state: 'visible', timeout: 3_000 });
+    appeared = true;
+  } catch (error) {
+    if (!(error instanceof errors.TimeoutError)) throw error;
+  }
+  expect(appeared, 'Acme article visible in Walmart').toBe(false);
+});
+
+const commodityCases = [
+  { key: 'cable-ties', item: 'Nylon cable ties, 8 inch, 100-pack', price: '18.00', unit: 'pack', group: 'Electrical Engineering' },
+  { key: 'printer-toner', item: 'Black laser printer toner cartridge', price: '86.00', unit: 'piece', group: 'IT Hardware' },
+  { key: 'software-subscription', item: 'Small software subscription, 2 seats, monthly', price: '24.00', unit: 'subscription', group: 'Office Supplies' },
+];
+
+for (const item of commodityCases) {
+  test(`@commodity Acme books ${item.key} under ${item.group}`, async ({ page, browser }, testInfo) => {
+    await signIn(page);
+    await openRequestForm(page);
+    const name = `${item.key}.pdf`;
+    await uploadQuote(page, await makeQuotePdf(browser, name, item.item, item.price, item.unit), name);
+    let selected;
+    try {
+      await expect.poll(async () => {
+        selected = await selectedGroup(page);
+        return selected;
+      }, {
+        message: `Expected the app to select ${item.group} based on the uploaded purchase`,
+      }).toMatch(groupLabel(item.group));
+    } finally {
+      await attachJson(testInfo, 'extracted commodity group', { input: item.item, expected: item.group, selected });
+    }
+    const title = uniqueTitle(item.item);
+    const url = await createRequest(page, title);
+    await page.reload();
+    await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+    const booking = page.locator('dt').filter({ hasText: /^Commodity Group$/ }).locator('..').locator('dd');
+    await expect(booking, `Expected the saved request to display ${item.group}`).toHaveText(groupLabel(item.group));
+    const booked = await booking.innerText();
+    await attachJson(testInfo, 'booked commodity group', { input: item.item, selected, booked, url });
+  });
+
+  test(`@tenant-control Walmart classification observation for ${item.key}`, async ({ page, browser }, testInfo) => {
+    await signIn(page, 'admin@walmart.com');
+    await openRequestForm(page);
+    const name = `${item.key}.pdf`;
+    await uploadQuote(page, await makeQuotePdf(browser, name, item.item, item.price, item.unit), name);
+    const observed = await selectedGroup(page);
+    await attachJson(testInfo, 'Walmart commodity group to compare with starter', { key: item.key, input: item.item, observed });
+    if (baselinePath) {
+      const expected = JSON.parse(readFileSync(baselinePath, 'utf8'))[item.key];
+      expect(typeof expected, `Baseline needs a string value for ${item.key}`).toBe('string');
+      expect(observed, 'Walmart group matches the recorded starter selection').toBe(expected);
+    } else {
+      testInfo.annotations.push({ type: 'observation', description: 'Set LIO_BENCHMARK_COMMODITY_BASELINE to compare with the starter.' });
+    }
+  });
+}
+
+for (const { price, pending } of [
+  { price: 1999.99, pending: false },
+  { price: 2000, pending: true },
+  { price: 2000.01, pending: true },
+]) {
+  test(`@bonus $${price.toFixed(2)} ${pending ? 'requires approval' : 'skips approval'}`, async ({ page, browser }, testInfo) => {
+    test.skip(process.env.LIO_BENCHMARK_BONUS !== '1', 'Optional requirement. Set LIO_BENCHMARK_BONUS=1 to check it.');
+    await signIn(page);
+    await openRequestForm(page);
+    await vendorField(page).fill('Benchmark Supply Company');
+    await addManualLine(page, { description: 'Office worktable', unitPrice: price });
+    // This test isolates the approval threshold from automatic classification.
+    const officeEquipment = groupField(page).locator('option').filter({ hasText: / - Office Equipment$/ }).first();
+    const officeEquipmentLabel = (await officeEquipment.textContent()).trim();
+    await groupField(page).selectOption({ label: officeEquipmentLabel });
+
+    const title = uniqueTitle(`Approval boundary ${price.toFixed(2)}`);
+    const url = await createRequest(page, title);
+    const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(price);
+    const detailsTotal = page.locator('dt').filter({ hasText: /^Total Cost$/ }).locator('..').locator('dd');
+    await expect(detailsTotal).toHaveText(currency);
+
+    const buyer = await browser.newPage({ baseURL: testInfo.project.use.baseURL });
+    try {
+      await signIn(buyer, 'buyer@acme.com');
+      await buyer.goto(url);
+      const heading = buyer.getByRole('heading', { name: title, exact: true });
+      await expect(heading).toBeVisible();
+      const header = heading.locator('..');
+      const approve = buyer.getByRole('button', { name: 'Approve', exact: true });
+      const approvalStatus = await header.innerText();
+      await buyer.goto('/dashboard/approvals');
+      const queue = buyer.getByRole('heading', { name: /^Pending \(/ }).locator('../..');
+      await expect(queue).toBeVisible();
+      const entry = queue.getByText(title, { exact: true });
+      if (pending) {
+        await expect.soft(entry, 'Buyer pending queue entry').toBeVisible();
+      } else {
+        await expect.soft(entry, 'Buyer pending queue excludes bypassed request').toHaveCount(0);
+      }
+
+      await buyer.goto(url);
+      await expect(heading).toBeVisible();
+      if (pending) {
+        await expect.soft(header.getByText('Pending', { exact: true })).toBeVisible();
+        await expect(approve, 'Buyer can approve a request at or above the threshold').toBeEnabled();
+        await approve.click();
+        await expect(header.getByText('Approved', { exact: true })).toBeVisible();
+      } else {
+        await expect.soft(header.getByText(/^(?:auto.?approved|approved|skipped|approval not required|no approval required)$/i)).toBeVisible();
+        await expect.soft(approve, 'Buyer has no approval action for a bypassed request').toHaveCount(0);
+      }
+      await attachJson(testInfo, 'approval case', { title, url, currency, approvalStatus });
+    } finally {
+      await buyer.close();
+    }
+  });
+}

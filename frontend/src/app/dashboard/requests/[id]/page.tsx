@@ -6,17 +6,13 @@ import Link from 'next/link';
 import * as api from '@/lib/api';
 import { Button, Input, Alert } from '@/components/base';
 import { useCommodityGroups } from '@/lib/hooks/useCommodityGroups';
+import { approvalStatusDisplay } from '@/lib/utils';
 import type { ProcurementRequestWithDetails } from '@/types/database';
 
 const STATUS_BADGE: Record<string, string> = {
   open: 'bg-green-100 text-green-800',
   in_progress: 'bg-amber-100 text-amber-800',
   closed: 'bg-ink-800/[0.08] text-ink/70',
-};
-const APPROVAL_BADGE: Record<string, string> = {
-  approved: 'bg-green-100 text-green-800',
-  rejected: 'bg-red-100 text-red-700',
-  pending: 'bg-amber-100 text-amber-800',
 };
 const titleCase = (s: string) => s.replace('_', ' ').replace(/\b\w/g, (l) => l.toUpperCase());
 const usd = (n: number | null) =>
@@ -198,8 +194,8 @@ export default function RequestDetailPage() {
             <span className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-full ${STATUS_BADGE[request.status]}`}>
               {titleCase(request.status)}
             </span>
-            <span className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-full ${APPROVAL_BADGE[request.approval_status]}`}>
-              {titleCase(request.approval_status)}
+            <span className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-full ${approvalStatusDisplay[request.approval_status].color}`}>
+              {approvalStatusDisplay[request.approval_status].label}
             </span>
           </div>
         </div>
