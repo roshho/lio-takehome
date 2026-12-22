@@ -26,4 +26,8 @@ An item on a purchase request with its own description, quantity, unit, and requ
 
 **Approval not required**
 
-An approval outcome where the organization's policy lets a request proceed without a buyer decision.
+An approval outcome where the organization's policy lets a request proceed without a buyer decision. An organization sets this with its **approval threshold**: requests with a total below it need no buyer approval, and with no threshold every request needs it.
+
+**Commodity rule**
+
+An organization's fixed booking: quotes whose title or lines match a pattern (and, optionally, fall below a total) are booked under a named commodity group, whatever the classifier chose.

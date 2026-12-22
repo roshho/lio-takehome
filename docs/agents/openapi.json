@@ -175,6 +175,38 @@
         "title": "CommodityGroupOut",
         "type": "object"
       },
+      "CommodityRule": {
+        "additionalProperties": false,
+        "description": "Book quotes whose title or lines match ``pattern`` under ``group`` (a commodity group name).",
+        "properties": {
+          "group": {
+            "title": "Group",
+            "type": "string"
+          },
+          "max_total": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Total"
+          },
+          "pattern": {
+            "title": "Pattern",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pattern",
+          "group"
+        ],
+        "title": "CommodityRule",
+        "type": "object"
+      },
       "ExtractedVendorData": {
         "properties": {
           "commodityGroupId": {
@@ -728,6 +760,25 @@
         "additionalProperties": false,
         "description": "Per-organization configuration. Stored as JSONB, validated here.\n\nThis is the reference pattern for tenant config: keep the storage flexible,\nbut validate the shape at the edge so it can't drift into a free-for-all.",
         "properties": {
+          "approval_threshold": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Threshold"
+          },
+          "commodity_rules": {
+            "items": {
+              "$ref": "#/components/schemas/CommodityRule"
+            },
+            "title": "Commodity Rules",
+            "type": "array"
+          },
           "required_fields": {
             "items": {
               "enum": [

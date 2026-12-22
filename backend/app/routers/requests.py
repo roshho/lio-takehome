@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, status
 from sqlalchemy import select
@@ -28,7 +29,6 @@ from app.schemas.requests import (
 router = APIRouter(prefix="/requests", tags=["requests"])
 
 MAX_PDF_BYTES = 10 * 1024 * 1024
-ACME_APPROVAL_THRESHOLD = 2000
 
 # Human-readable labels for the fields we track in the activity log.
 _FIELD_LABELS = {
@@ -116,18 +116,24 @@ def _log_activity(
 def _apply_approval_policy(
     db: Session, request: ProcurementRequest, organization: Organization
 ) -> None:
-    # shortcut: use Acme's seeded slug, move to org settings for a second tenant
-    if organization.slug != "acme" or request.approval_status in ("approved", "rejected"):
+    """Waive buyer approval below the organization's threshold; no threshold means every request needs it."""
+    threshold = (organization.settings or {}).get("approval_threshold")
+    if request.approval_status in ("approved", "rejected"):
+        return
+    if threshold is None and request.approval_status != "not_required":
         return
 
     db.flush()
     db.refresh(request, attribute_names=["total_cost"])
-    if request.total_cost is not None and request.total_cost < ACME_APPROVAL_THRESHOLD:
+    if threshold is not None and request.total_cost is not None and request.total_cost < Decimal(str(threshold)):
         approval_status = "not_required"
-        summary = "Approval not required under Acme's $2,000 policy"
+        summary = f"Approval not required: the total is below the ${threshold:,.2f} threshold"
     else:
         approval_status = "pending"
-        summary = "Buyer approval required under Acme's $2,000 policy"
+        summary = "Buyer approval required" + (
+            f": the total is at or above the ${threshold:,.2f} threshold" if threshold is not None
+            else " by the organization's policy"
+        )
 
     if request.approval_status != approval_status:
         _log_activity(

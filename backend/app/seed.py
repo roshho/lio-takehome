@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
-from app.data.acme_commodity_rules import EXTRA_COMMODITY_GROUPS
+from app.data.acme_commodity_rules import ACME_SETTINGS, EXTRA_COMMODITY_GROUPS
 from app.data.articles import ARTICLES
 from app.data.commodity_groups import COMMODITY_GROUPS
 from app.data.suppliers import SUPPLIERS
@@ -148,6 +148,9 @@ def seed_organizations_and_accounts(db: Session) -> tuple[int, int]:
             db.add(org)
             db.flush()
             orgs_created += 1
+        if org_slug == "acme":
+            # Keys the organization already set (e.g. edited by its admin) win over the defaults.
+            org.settings = {**ACME_SETTINGS, **(org.settings or {})}
         for email, full_name, role in accounts:
             if db.scalar(select(User).where(User.email == email)) is not None:
                 continue
