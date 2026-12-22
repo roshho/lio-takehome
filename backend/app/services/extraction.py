@@ -38,13 +38,15 @@ SYSTEM_PROMPT = (
 
 def _build_prompt(pdf_text: str, commodity_groups_list: str) -> str:
     quote_text = "\n".join(re.sub(r" {4,}", " | ", row.strip()) for row in pdf_text.splitlines())
+    # The group list follows the document: at the top of the prompt the model drifts to generic groups
+    # (printer toner became Office Equipment for tenants without booking rules).
     return f"""Extract a US vendor quote and classify the base purchase into one commodity group.
-
-Available Commodity Groups (ID | Category | Name):
-{commodity_groups_list}
 
 Document Text (wide column gaps shown as |):
 {quote_text}
+
+Available Commodity Groups (ID | Category | Name):
+{commodity_groups_list}
 
 Identify the quote issuer and the base offer before extracting fields:
 - The vendor is the business issuing the quote. Look for a Vendor or Supplier label, the seller's letterhead,
