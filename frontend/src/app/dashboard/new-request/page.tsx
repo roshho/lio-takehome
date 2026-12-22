@@ -6,6 +6,7 @@ import { useMutation } from '@tanstack/react-query';
 import * as api from '@/lib/api';
 import { useCommodityGroups } from '@/lib/hooks/useCommodityGroups';
 import { Button, Input, Alert, Loader } from '@/components/base';
+import { CatalogSuggestions } from './CatalogSuggestions';
 
 interface OrderLine {
   positionDescription: string;
@@ -427,6 +428,8 @@ export default function NewRequestPage() {
                       placeholder="pcs, licenses, etc."
                     />
                   </div>
+
+                  <CatalogSuggestions description={line.positionDescription} vendor={vendorName} />
 
                   <div className="mt-2 text-right">
                     <span className="text-sm text-gray-600">Total: </span>

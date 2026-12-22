@@ -132,6 +132,8 @@ export interface ArticlePage {
   total: number;
   limit: number;
   offset: number;
+  /** Suggestions fell back to word matching because semantic search was unavailable. */
+  limited?: boolean;
 }
 
 // ============================================================================
@@ -301,12 +303,18 @@ export const articles = {
   list(params?: {
     search?: string;
     supplierId?: string;
+    /** Rank articles for an order line description or article number. */
+    suggest?: string;
+    /** Request vendor; breaks suggestion ties. */
+    vendor?: string;
     limit?: number;
     offset?: number;
   }): Promise<ArticlePage> {
     const qs = new URLSearchParams();
     if (params?.search) qs.set('search', params.search);
     if (params?.supplierId) qs.set('supplier_id', params.supplierId);
+    if (params?.suggest) qs.set('suggest', params.suggest);
+    if (params?.vendor) qs.set('vendor', params.vendor);
     qs.set('limit', String(params?.limit ?? 25));
     qs.set('offset', String(params?.offset ?? 0));
     return apiFetch(`/articles?${qs.toString()}`);

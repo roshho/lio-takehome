@@ -20,6 +20,7 @@ For frontend work, import the operation from [`@/lib/api`](../../frontend/src/li
 | List commodity groups | `GET /commodity-groups` | `commodityGroups.list` |
 | Search or count suppliers | `GET /suppliers`, `GET /suppliers/count` | `suppliers.list`, `suppliers.count` |
 | Search or count articles | `GET /articles`, `GET /articles/count` | `articles.list`, `articles.count` |
+| Suggest negotiated catalog articles for an order line | `GET /articles?suggest=<text>&vendor=<name>` (article numbers, required specs, semantic ranking; `limited` is true without embeddings) | `articles.list({ suggest, vendor })` |
 | Parse a PDF or extract structured vendor data | `POST /pdf/parse`, `POST /extraction` | `pdf.parse`, `extraction.extract` |
 
 Query the snapshot from the repository root to load only the operation or schema you need.
