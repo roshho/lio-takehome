@@ -22,9 +22,9 @@ class Settings(BaseSettings):
 
     # OpenAI
     openai_api_key: str | None = None
-    # gpt-4o-mini keeps extraction snappy — latency matters on the upload flow,
-    # and larger models were noticeably slower without a real quality gain.
-    openai_model: str = "gpt-4o-mini"
+    # gpt-4o-mini misread the vendor and optional rows on 2 of the 5 sample quotes at any
+    # temperature; gpt-4.1-mini was clean on all of them.
+    openai_model: str = "gpt-4.1-mini"
 
     # CORS — NoDecode lets us accept a plain comma-separated string instead of
     # the JSON list pydantic-settings would otherwise demand from env vars.
