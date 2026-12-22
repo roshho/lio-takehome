@@ -39,15 +39,12 @@ SYSTEM_PROMPT = (
 
 def _build_prompt(pdf_text: str, commodity_groups_list: str) -> str:
     quote_text = "\n".join(re.sub(r" {4,}", " | ", row.strip()) for row in pdf_text.splitlines())
-    # The group list follows the document: at the top of the prompt the model drifts to generic groups
-    # (printer toner became Office Equipment for tenants without booking rules).
+    # Placement matters: the list at the top made printer toner Office Equipment for tenants without
+    # booking rules, and right after the document made the model drop a logo line on quote OF2312380.
     return f"""Extract a US vendor quote and classify the base purchase into one commodity group.
 
 Document Text (wide column gaps shown as |):
 {quote_text}
-
-Available Commodity Groups (ID | Category | Name):
-{commodity_groups_list}
 
 Identify the quote issuer and the base offer before extracting fields:
 - The vendor is the business issuing the quote. Look for a Vendor or Supplier label, the seller's letterhead,
@@ -68,6 +65,9 @@ Identify the quote issuer and the base offer before extracting fields:
   mount", and "5 Premium mount $150", excludedOptions is ["5 Premium mount"] and orderLines has only item 3.
   List the priced items to skip in excludedOptions before filling orderLines. If included extended prices
   exceed the printed net items subtotal, recheck the option markers and preserve printed discounts.
+
+Available Commodity Groups (ID | Category | Name):
+{commodity_groups_list}
 
 Please extract the following information:
 1. Title/Short Description (A brief summary of what this procurement is for - e.g., "Office Equipment Purchase", "Software Licenses", etc.)
