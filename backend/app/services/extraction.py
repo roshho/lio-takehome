@@ -27,31 +27,52 @@ SYSTEM_PROMPT = (
 
 
 def _build_prompt(pdf_text: str, commodity_groups_list: str) -> str:
-    return f"""You are a data extraction and classification specialist. Extract procurement/vendor offer information from the following US document text AND classify it into the appropriate commodity group.
+    quote_text = "\n".join(re.sub(r" {4,}", " | ", row.strip()) for row in pdf_text.splitlines())
+    return f"""Extract a US vendor quote and classify the base purchase into one commodity group.
 
-Document Text:
-{pdf_text}
+Available Commodity Groups (ID | Category | Name):
+{commodity_groups_list}
+
+Document Text (wide column gaps shown as |):
+{quote_text}
+
+Identify the quote issuer and the base offer before extracting fields:
+- The vendor is the business issuing the quote. Look for a Vendor or Supplier label, the seller's letterhead,
+  or the company named in the seller's own wording (such as "thank you for your inquiry at [company]").
+  A sales rep or email domain can help identify the business. Return the seller's business name as printed.
+  "Prepared for", "Quote recipient", "Bill To", and "Ship To" identify the buyer. A recipient address
+  beside a customer number identifies the buyer even when it appears first and has no label. Use the seller
+  organization in the "Prepared by" column when present, even when that column also names a sales rep.
+  First copy an exact issuer phrase into sellerEvidence. Then copy the company name FROM THAT PHRASE into
+  vendorName. Example: for sellerEvidence "Thank you for your inquiry at Cedar Studio", vendorName must be
+  "Cedar Studio" even if the quote's first address is Redwood Labs. Leave both fields empty if unclear.
+- Use the seller's tax ID when it is printed. Leave vatId empty if the document gives no seller tax ID.
+- Include only the items and services in the base offer, including delivery or installation when priced as a
+  base line. Exclude replacements, optional add-ons, upsells, and alternatives even when they have quantities
+  and prices. An unpriced "Alternative" heading labels the next priced item, even when that item has its
+  own row number or there are blank lines between them. An "(Alt.)" marker on a continuation line labels
+  the entire item that contains that line. Example: with "3 Standard mount $100", "4 Alternative: premium
+  mount", and "5 Premium mount $150", excludedOptions is ["5 Premium mount"] and orderLines has only item 3.
+  List the priced items to skip in excludedOptions before filling orderLines. If included extended prices
+  exceed the printed net items subtotal, recheck the option markers and preserve printed discounts.
 
 Please extract the following information:
 1. Title/Short Description (A brief summary of what this procurement is for - e.g., "Office Equipment Purchase", "Software Licenses", etc.)
-2. Vendor Name (Vendor/Supplier/Seller/Company name)
-3. Tax ID (Employer Identification Number/EIN/Federal Tax ID/TIN/VAT ID)
+2. Vendor Name (Company issuing the quote)
+3. Tax ID (Vendor Employer Identification Number/EIN/Federal Tax ID/TIN/VAT ID)
 4. Department/Customer (Department/Customer/Bill To/Customer name)
-5. Order Lines/Items (All line items with):
+5. Order Lines/Items (Priced base-offer lines with):
    - Position Description (Description/Product/Item/Article)
    - Unit Price (Unit Price/Price/Rate/Price per unit)
    - Amount (Qty/Quantity/Count)
    - Unit (Unit/UoM - e.g., "licenses", "pieces", "ea.", "items")
    - Total Price (Total/Ext. Price/Amount)
 6. Total Cost (Grand Total/Total Cost/Total Offer Cost)
-7. Commodity Group Classification - Select the SINGLE most appropriate commodity group from the list below
-
-Available Commodity Groups (ID | Category | Name):
-{commodity_groups_list}
+7. Commodity Group Classification - Select the SINGLE most appropriate group from the list above
 
 IMPORTANT INSTRUCTIONS:
-- For the title, create a SHORT (2-5 words) description based on the main items being purchased
-- Extract ALL line items, even if there are many
+- For the title, use 2-5 words that include the main product type printed in the base quote
+- Keep alternatives and buyer details out of the base order lines and seller fields
 - For unit prices and totals, extract only the numeric value (remove currency symbols)
 - For the unit field, write out abbreviations in plain English (e.g., "ea." -> "pieces", "lic." -> "licenses")
 - Be careful with US number formatting (e.g., "1,438.00" = 1438.00)
@@ -63,10 +84,11 @@ IMPORTANT INSTRUCTIONS:
 
 Return ONLY valid JSON in this exact format (no markdown, no code blocks):
 {{
-  "title": "Short description of procurement",
-  "vendorName": "Company Name",
+  "sellerEvidence": "Exact phrase identifying the issuer, or an empty string",
+  "vendorName": "Quote issuer's business name",
   "vatId": "12-3456789",
   "department": "Department Name",
+  "excludedOptions": ["Row number and description of a skipped option"],
   "orderLines": [
     {{
       "positionDescription": "Item description",
@@ -76,6 +98,7 @@ Return ONLY valid JSON in this exact format (no markdown, no code blocks):
       "totalPrice": 1500.00
     }}
   ],
+  "title": "Main product type",
   "totalCost": 1500.00,
   "commodityGroupId": 15,
   "commodityGroupName": "Office Equipment"
@@ -94,10 +117,7 @@ def _strip_markdown_fences(content: str) -> str:
 
 
 def extract_vendor_data(pdf_text: str, db: Session) -> ExtractionResponse:
-    """Extract vendor data and classify commodity group in one AI call.
-
-    Port of ``src/actions/extraction.ts`` — same prompt, model and validation.
-    """
+    """Extract vendor data and classify commodity group in one AI call."""
     if not pdf_text or not pdf_text.strip():
         return ExtractionResponse(success=False, error="No text provided for extraction")
 

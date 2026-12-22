@@ -522,7 +522,7 @@ def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong
 
     response = client.post(
         "/extraction",
-        json={"text": "Hartwell quote\nSubtotal $17,000.00\nTotal (gross) $18,402.50"},
+        json={"text": "Hartwell quote\nSubtotal $17,000.00\nTotal (gross)     $18,402.50"},
         headers=_auth(token),
     )
 
@@ -533,6 +533,8 @@ def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong
     assert result["data"]["totalCost"] == 18402.50
     assert result["data"]["vatId"] == ""
     assert "Tax ID" in result["missingFields"]
+    prompt = provider.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+    assert "Subtotal $17,000.00\nTotal (gross) | $18,402.50" in prompt
 
     ambiguous = client.post(
         "/extraction",
