@@ -1,7 +1,7 @@
 .DEFAULT_GOAL := verify
 
 TARGETS := hooks format format-check lint lint-backend lint-frontend test-integration browser-setup test-e2e security secrets static dependencies verify-staged containers clean
-.PHONY: $(TARGETS) setup verify submission typecheck test build dev docker-config docker-build docker-up docker-down
+.PHONY: $(TARGETS) setup verify submission typecheck test test-openai build dev docker-config docker-build docker-up docker-down
 $(TARGETS):
 	@python3 scripts/dev_checks.py $@
 
@@ -22,6 +22,9 @@ typecheck:
 
 test:
 	cd backend && .venv/bin/python -m pytest
+
+test-openai:
+	backend/.venv/bin/python backend/scripts/check_openai.py
 
 build:
 	npm --prefix frontend run build
