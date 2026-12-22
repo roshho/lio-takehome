@@ -15,6 +15,8 @@ RUN npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /app
+# The server only needs node; drop npm's bundled tooling and apply Alpine fixes.
+RUN apk upgrade --no-cache && rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /opt/yarn*
 ENV NODE_ENV=production
 # Next standalone server reads PORT (default 3000)
 ENV PORT=3200
