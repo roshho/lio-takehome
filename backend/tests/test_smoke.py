@@ -710,6 +710,43 @@ def test_article_suggestions_use_embeddings_for_synonyms(monkeypatch):
     assert 0 < stored < 400
 
 
+def test_article_suggestions_degrade_when_embeddings_fail_and_reuse_stored_vectors(monkeypatch):
+    calls = []
+
+    def failing_embed(texts):
+        calls.append(texts)
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(article_search.settings, "openai_api_key", "test")
+    monkeypatch.setattr(article_search, "_embed", failing_embed)
+    article_search._vectors.clear()
+    article_search._query_vector.cache_clear()
+    token = _signin("admin@acme.com")
+
+    page = _suggest(token, "docking station")
+    assert calls and page["limited"] is True  # word matches still returned, flagged as limited
+    assert {a["description"] for a in page["items"]} >= {"Docking station USB-C, dual 4K"}
+
+    # once vectors exist, repeated lookups embed only the query, never the catalog again
+    monkeypatch.setattr(article_search, "_embed", lambda texts: [[1.0, 0.0] for _ in texts])
+    article_search._vectors.clear()
+    article_search._query_vector.cache_clear()
+    assert _suggest(token, "docking station")["limited"] is False
+    embedded = []
+    monkeypatch.setattr(article_search, "_embed", lambda texts: embedded.append(texts) or [[1.0, 0.0] for _ in texts])
+    article_search._vectors.clear()  # force a reload from the database
+    assert _suggest(token, "docking stations")["limited"] is False
+    assert embedded == [["docking stations"]]
+
+
+def test_article_suggestions_article_numbers_are_exact_and_case_insensitive(monkeypatch):
+    monkeypatch.setattr(article_search.settings, "openai_api_key", None)
+    token = _signin("admin@acme.com")
+    assert [a["article_number"] for a in _suggest(token, "hud-00001")["items"]] == ["HUD-00001"]
+    assert _suggest(token, "HUD-99999")["total"] == 0
+    assert _suggest(token, "   ")["total"] > 1000  # blank text falls back to plain catalog browsing
+
+
 def test_seed_is_idempotent():
     # The DB was already seeded at import; seeding again must add nothing and
     # must not change the row counts (safe to run on every startup).
