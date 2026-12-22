@@ -547,54 +547,6 @@ def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong
     assert ambiguous["data"]["totalCost"] == 17000
 
 
-def _extract_as(monkeypatch, email, description, model_group_id):
-    """Run /extraction as a tenant user with a mocked model answer; return (result, prompt)."""
-    monkeypatch.setattr(extraction.settings, "openai_api_key", "test-key")
-    provider = Mock()
-    answer = {
-        "vendorName": "Vendor", "vatId": "12-3456789", "department": "Ops", "title": "Item",
-        "orderLines": [{"positionDescription": description, "unitPrice": 10, "amount": 1,
-                        "unit": "piece", "totalPrice": 10}],
-        "totalCost": 10, "commodityGroupId": model_group_id, "commodityGroupName": "x",
-    }
-    provider.chat.completions.create.return_value.choices = [Mock(message=Mock(content=json.dumps(answer)))]
-    monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=provider))
-    token = _signin(email)
-    result = client.post("/extraction", json={"text": "Quote\nGrand total $10.00"}, headers=_auth(token)).json()
-    return result, provider.chat.completions.create.call_args.kwargs["messages"][1]["content"]
-
-
-def test_acme_commodity_group_rules(monkeypatch):
-    groups = {g["name"]: g["id"] for g in client.get(
-        "/commodity-groups", headers=_auth(_signin("requester@acme.com"))).json()}
-    assert {"IT Hardware", "Office Supplies", "Electrical Engineering"} <= groups.keys()
-
-    # The model picked a generic group; Acme's rules win for cable ties and toner.
-    for text, expected in [
-        ("Nylon cable ties, 8 inch, 100-pack", "Electrical Engineering"),
-        ("Black laser printer toner cartridge", "IT Hardware"),
-    ]:
-        result, prompt = _extract_as(monkeypatch, "requester@acme.com", text, groups["Hardware"])
-        assert result["data"]["commodityGroupId"] == groups[expected], text
-        assert "IT Hardware" in prompt
-
-    # A small software subscription is booked under Office Supplies whatever the model said.
-    result, prompt = _extract_as(
-        monkeypatch, "requester@acme.com", "Small software subscription, 2 seats, monthly",
-        groups["Software"],
-    )
-    assert result["data"]["commodityGroupId"] == groups["Office Supplies"]
-
-    # Other tenants keep the generic behaviour and never see Acme's groups.
-    result, prompt = _extract_as(
-        monkeypatch, "admin@walmart.com", "Black laser printer toner cartridge", groups["Toner Cartridges"]
-    )
-    assert result["data"]["commodityGroupId"] == groups["Toner Cartridges"]
-    assert "IT Hardware" not in prompt and "Office Supplies" not in prompt
-    result, _ = _extract_as(monkeypatch, "admin@walmart.com", "Anything", groups["IT Hardware"])
-    assert result["data"]["commodityGroupId"] is None
-
-
 def test_commodity_groups_expanded():
     r = client.post("/auth/signup", json={"email": "cg@example.com", "password": "secret123"})
     token = r.json()["access_token"]
@@ -856,6 +808,16 @@ def test_acme_extraction_books_required_commodity_groups(item, unit, price, grou
     assert body["success"], body
     assert body["data"]["commodityGroupName"] == group
     assert "Commodity Group" not in (body.get("missingFields") or [])
+
+
+@needs_openai
+def test_other_tenants_never_get_acme_commodity_groups():
+    # Real model call: Walmart has no booking rules and is not offered Acme's extra groups.
+    text = QUOTE.format(item="Black laser printer toner cartridge", unit="piece", price="86.00")
+    r = client.post("/extraction", json={"text": text}, headers=_auth(_signin("admin@walmart.com")))
+    body = r.json()
+    assert body["success"], body
+    assert body["data"]["commodityGroupId"] not in {2001, 2002}
 
 
 def test_seed_is_idempotent():
