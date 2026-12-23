@@ -99,8 +99,8 @@ def apply_booking_examples(
     lines = {line.position_description for line in data.order_lines}
     try:
         vectors = ensure_embeddings(db, lines | {text for text, _, _ in confirmed + saved})
-    except Exception:  # noqa: BLE001 — a failed embedding call must not fail the extraction
-        logger.exception("Embedding commodity examples failed; keeping the model's group")
+    except Exception as exc:  # noqa: BLE001 — a failed embedding call must not fail the extraction
+        logger.warning("Commodity example embeddings failed (%s). Keeping the model's group.", type(exc).__name__)
         return
     total = data.total_cost or sum(line.total_price for line in data.order_lines)
 

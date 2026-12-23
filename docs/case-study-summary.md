@@ -193,7 +193,7 @@ Walmart baseline (starter, `gpt-4.1-mini`): cable ties = 49 Production - Consuma
 ## 7. Left for the user
 
 - Give `melia.respress@lio.ai` access to the repo.
-- Upload `artifacts/lio-takehome-submission.zip` (rebuilt from `main`, 226 files, no `.env`).
+- Upload `artifacts/lio-takehome-submission.zip`. The archive includes the tracked submission files, with `.env.example` for setup.
 - Send Lio the five-hour progress update.
 
 ---
@@ -300,10 +300,12 @@ The first clean full run gave 23 of 26. Two failures were the container collisio
 3. Described interrupted benchmark runs as passing in the first PR description. Fixed by re-running cleanly instead of explaining the gaps away.
 4. Blamed all three failures on the collision until the logs showed the backend was healthy. Only two of them were. Checking the error text and the commit history, not only the failure count, found the third.
 
-## 8.8 Still open
+## 8.8 Open issues at the time
 
 - CI `containers` and `browser` jobs stay skipped until `.dev-kit/manifest.json` leaves the `minimal` profile. Enabling them needs a frontend lint and format setup and a `tests/e2e` package.
 - Three `npm audit` findings remain; they need a major Next.js upgrade. The HIGH and CRITICAL container scan is clean.
 - PR #3's images were not re-scanned (no Dockerfile or dependency changes since the scanned commit).
 - Real-model tests need credit on the OpenAI key; without a key they skip rather than fail.
 - The app on 3200 and 7200 may not run the merged code; another thread built it.
+
+The audit follow-up enabled CI image scanning and npm audits for both packages. See the updated [verification commands](development.md#tests).

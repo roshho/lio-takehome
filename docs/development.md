@@ -35,13 +35,18 @@ Development happens in the **Acme Corp** organization, which has one of each rol
 | `buyer@acme.com` | buyer | approve requests |
 | `requester@acme.com` | requester | create & track requests |
 
-Acme requests below $2,000 in final total show **Approval not required**.
-Acme requests at or above $2,000 and requests from other tenants go to a buyer
-or admin in the **Approvals** tab.
+Acme requests show **Approval not required** when both the final quoted total
+and the subtotal used for approval are below $2,000. Requests that need review
+appear in the **Approvals** tab for buyers and admins. Changing procurement
+details after a buyer decision sends the request back for review.
 
 Other tenants exist to show the multi-tenant setup — **Walmart, Schaeffler,
 Siemens, BMW** — each with an admin at `admin@<company>.com` (same password).
 Their data is fully isolated from Acme's.
+
+The organization dashboard records pending invitations. Delivery and
+acceptance through the dashboard are unfinished. Use the seeded demo accounts
+to try the roles. The app currently assumes one active membership per account.
 
 On startup the backend applies schema migrations and seeds the database (demo
 accounts, organizations, commodity groups, suppliers) — both steps are
@@ -79,7 +84,12 @@ npm --prefix frontend run dev
 make verify         # Backend API tests (in-memory SQLite) and frontend type check
 make docker-config  # Validate Compose configuration
 make build          # Build Next.js
+make security       # Gitleaks, Semgrep, and npm audits for frontend and benchmarks
+make containers     # Build and scan all Compose images with Docker and Trivy
 ```
+
+GitHub Actions runs the security checks and image scans in separate jobs. Run
+the [Playwright benchmark](../benchmarks/README.md) against a seeded local app.
 
 ## Layout
 

@@ -34,7 +34,7 @@ EMBEDDING_DIMENSIONS = 512  # shortened vectors are unit length and cheap to sco
 # shortcut: tuned on the seeded catalog (noise tops out near 0.40, real matches sit at 0.44+);
 # recalibrate when the catalog or embedding model changes.
 MIN_SIMILARITY = 0.44
-SIMILARITY_MARGIN = 0.10  # drop candidates this far below the best match
+SIMILARITY_MARGIN = 0.05  # keep semantic results close to the strongest match
 WORD_BONUS = 0.15
 VENDOR_BONUS = 0.02
 EMBED_BATCH = 128
@@ -101,7 +101,7 @@ def _words_match(query_words: list[str], description: str) -> bool:
 
 
 def _embed(texts: list[str]) -> list[list[float]]:
-    with OpenAI(api_key=settings.openai_api_key, timeout=10.0, max_retries=1) as client:
+    with OpenAI(api_key=settings.openai_api_key, timeout=10.0, max_retries=0) as client:
         response = client.embeddings.create(
             model=EMBEDDING_MODEL, input=texts, dimensions=EMBEDDING_DIMENSIONS
         )
@@ -114,7 +114,7 @@ def _query_vector(text: str) -> tuple[float, ...]:
 
 
 def ensure_embeddings(db: Session, descriptions: set[str]) -> dict[str, list[float]]:
-    """Return a vector per description, embedding and storing any that are missing."""
+    """Return a vector per description. Call with no pending writes in the session."""
     hashes = {text: _text_hash(text) for text in descriptions}
     missing = {h for h in hashes.values() if (h, EMBEDDING_MODEL) not in _vectors}
     if missing:
@@ -124,21 +124,25 @@ def ensure_embeddings(db: Session, descriptions: set[str]) -> dict[str, list[flo
             )
         ):
             _vectors[(row.text_hash, row.model)] = row.embedding
-        todo = sorted(t for t, h in hashes.items() if (h, EMBEDDING_MODEL) not in _vectors)
-        if todo and settings.openai_api_key:
-            for start in range(0, len(todo), EMBED_BATCH):
-                batch = todo[start : start + EMBED_BATCH]
-                for text, vector in zip(batch, _embed(batch), strict=True):
-                    _vectors[(hashes[text], EMBEDDING_MODEL)] = vector
-                    db.add(
-                        ArticleEmbedding(
-                            text_hash=hashes[text], model=EMBEDDING_MODEL, embedding=vector
-                        )
-                    )
-            try:
-                db.commit()
-            except IntegrityError:  # another worker stored the same rows first
-                db.rollback()
+    # Release the catalog/example read transaction before embedding descriptions or the query.
+    db.commit()
+    todo = sorted(t for t, h in hashes.items() if (h, EMBEDDING_MODEL) not in _vectors)
+    if todo and settings.openai_api_key:
+        embedded: dict[str, list[float]] = {}
+        for start in range(0, len(todo), EMBED_BATCH):
+            batch = todo[start : start + EMBED_BATCH]
+            embedded.update(zip(batch, _embed(batch), strict=True))
+        db.add_all(
+            ArticleEmbedding(text_hash=hashes[text], model=EMBEDDING_MODEL, embedding=vector)
+            for text, vector in embedded.items()
+        )
+        try:
+            db.commit()
+        except IntegrityError:  # another worker stored the same rows first
+            db.rollback()
+        _vectors.update(
+            {(hashes[text], EMBEDDING_MODEL): vector for text, vector in embedded.items()}
+        )
     return {t: _vectors[(h, EMBEDDING_MODEL)] for t, h in hashes.items() if (h, EMBEDDING_MODEL) in _vectors}
 
 
@@ -170,8 +174,8 @@ def suggest_articles(
             # Specs are already enforced above; embedding them would pull in unrelated items that share them.
             product_text = SPEC.sub(" ", _normalize(remainder))
             query_vector = _query_vector(product_text if _words(product_text) else _normalize(remainder))
-        except Exception:  # noqa: BLE001 — any provider failure degrades to word matching
-            logger.exception("Embedding lookup failed; using word matching only")
+        except Exception as exc:  # noqa: BLE001 — any provider failure degrades to word matching
+            logger.warning("Embedding lookup failed (%s). Using word matching only.", type(exc).__name__)
             query_vector = None
 
     similarities = {

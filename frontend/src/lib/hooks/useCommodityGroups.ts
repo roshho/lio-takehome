@@ -16,14 +16,3 @@ export function useCommodityGroups() {
     gcTime: 10 * 60 * 1000, // 10 minutes cache time
   });
 }
-
-/**
- * Helper hook to get a specific commodity group by ID
- */
-export function useCommodityGroup(id: number | null | undefined) {
-  const { data: groups } = useCommodityGroups();
-
-  if (!id || !groups) return null;
-
-  return groups.find((g) => g.id === id) || null;
-}

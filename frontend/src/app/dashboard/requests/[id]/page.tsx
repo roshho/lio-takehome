@@ -25,7 +25,7 @@ export default function RequestDetailPage() {
 
   const [request, setRequest] = useState<ProcurementRequestWithDetails | null>(null);
   const [activity, setActivity] = useState<api.RequestActivity[]>([]);
-  const [role, setRole] = useState<api.MemberRole | null>(null);
+  const [viewer, setViewer] = useState<{ id: string; role: api.MemberRole } | null>(null);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -36,18 +36,19 @@ export default function RequestDetailPage() {
   // Edit form state
   const [form, setForm] = useState({
     requestorName: '', title: '', vendorName: '', vatId: '', department: '',
-    commodityGroupId: null as number | null, totalCost: 0,
+    commodityGroupId: null as number | null, totalCost: '',
   });
 
   const load = async () => {
     try {
-      const [req, org, acts] = await Promise.all([
+      const [req, org, acts, me] = await Promise.all([
         api.requests.get(id),
         api.organizations.getMine(),
         api.requests.getActivity(id),
+        api.auth.me(),
       ]);
       setRequest(req);
-      setRole(org.role);
+      setViewer({ id: me.user.id, role: org.role });
       setActivity(acts);
       const url = await api.requests.documentUrl(id).catch(() => null);
       setPdfUrl(url);
@@ -116,6 +117,8 @@ export default function RequestDetailPage() {
 
   const openEdit = () => {
     if (!request) return;
+    setError('');
+    setSuccess('');
     setForm({
       requestorName: request.requestor_name,
       title: request.title,
@@ -123,13 +126,18 @@ export default function RequestDetailPage() {
       vatId: request.vat_id || '',
       department: request.department || '',
       commodityGroupId: request.commodity_group_id,
-      totalCost: request.total_cost || 0,
+      totalCost: String(request.total_cost ?? 0),
     });
     setEditing(true);
   };
 
   const saveEdit = async () => {
     if (!request) return;
+    const totalCost = Number(form.totalCost);
+    if (!form.totalCost.trim() || !Number.isFinite(totalCost) || totalCost < 0) {
+      setError('Enter a valid total cost.');
+      return;
+    }
     setBusy(true); setError(''); setSuccess('');
     try {
       await api.requests.update(id, {
@@ -138,7 +146,7 @@ export default function RequestDetailPage() {
         vendorName: form.vendorName,
         vatId: form.vatId,
         commodityGroupId: form.commodityGroupId || 0,
-        totalCost: form.totalCost,
+        totalCost,
         department: form.department,
         orderLines: (request.order_lines || []).map((l) => ({
           positionDescription: l.position_description,
@@ -178,7 +186,13 @@ export default function RequestDetailPage() {
     );
   }
 
-  const canApprove = (role === 'buyer' || role === 'admin') && request.approval_status === 'pending';
+  const isBuyerOrAdmin = viewer?.role === 'buyer' || viewer?.role === 'admin';
+  const canApprove = isBuyerOrAdmin && request.approval_status === 'pending';
+  const canEdit = isBuyerOrAdmin || viewer?.id === (request.created_by ?? request.user_id);
+  const wasApproved = request.approval_status === 'approved' || activity.some((entry) =>
+    entry.action === 'approved' || (entry.action === 'approval_invalidated' && entry.detail?.from === 'approved')
+  );
+  const canDelete = isBuyerOrAdmin || (canEdit && !wasApproved);
 
   return (
     <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 py-8">
@@ -207,33 +221,37 @@ export default function RequestDetailPage() {
                 onClick={() => decide('rejected')} disabled={busy}>Reject</Button>
             </>
           )}
-          <Button size="sm" variant="outline" onClick={openEdit} disabled={busy}>Edit</Button>
-          <Button size="sm" variant="outline" className="text-red-600 border-red-300 hover:bg-red-50"
-            onClick={remove} disabled={busy}>Delete</Button>
+          {canEdit && <Button size="sm" variant="outline" onClick={openEdit} disabled={busy}>Edit</Button>}
+          {canDelete && (
+            <Button size="sm" variant="outline" className="text-red-600 border-red-300 hover:bg-red-50"
+              onClick={remove} disabled={busy}>Delete</Button>
+          )}
         </div>
       </div>
 
-      {error && <Alert variant="error" className="mb-6">{error}</Alert>}
+      {error && !editing && <Alert variant="error" className="mb-6">{error}</Alert>}
       {success && <Alert variant="success" className="mb-6">{success}</Alert>}
 
       {/* Status control */}
-      <div className="lio-card p-4 mb-6 flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium text-ink/70">Status:</span>
-        {(['open', 'in_progress', 'closed'] as const).map((s) => (
-          <button
-            key={s}
-            onClick={() => changeStatus(s)}
-            disabled={busy || request.status === s}
-            className={`px-4 py-2 rounded-full text-sm font-medium transition-colors disabled:opacity-100 ${
-              request.status === s
-                ? 'bg-ink text-white'
-                : 'bg-ink-800/[0.05] text-ink/70 hover:bg-ink-800/10'
-            }`}
-          >
-            {titleCase(s)}
-          </button>
-        ))}
-      </div>
+      {canEdit && (
+        <div className="lio-card p-4 mb-6 flex flex-wrap items-center gap-3">
+          <span className="text-sm font-medium text-ink/70">Status:</span>
+          {(['open', 'in_progress', 'closed'] as const).map((s) => (
+            <button
+              key={s}
+              onClick={() => changeStatus(s)}
+              disabled={busy || request.status === s}
+              className={`px-4 py-2 rounded-full text-sm font-medium transition-colors disabled:opacity-100 ${
+                request.status === s
+                  ? 'bg-ink text-white'
+                  : 'bg-ink-800/[0.05] text-ink/70 hover:bg-ink-800/10'
+              }`}
+            >
+              {titleCase(s)}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left column: details, order lines, activity */}
@@ -323,6 +341,7 @@ export default function RequestDetailPage() {
               <h2 className="text-2xl font-semibold tracking-tight text-ink">Edit Request</h2>
             </div>
             <div className="p-6 space-y-4">
+              {error && <Alert variant="error">{error}</Alert>}
               <div className="grid grid-cols-2 gap-4">
                 <Input label="Requestor Name *" value={form.requestorName}
                   onChange={(e) => setForm({ ...form, requestorName: e.target.value })} />
@@ -350,8 +369,8 @@ export default function RequestDetailPage() {
                   ))}
                 </select>
               </div>
-              <Input label="Total Cost ($) *" type="number" step="0.01" value={form.totalCost}
-                onChange={(e) => setForm({ ...form, totalCost: parseFloat(e.target.value) || 0 })} />
+              <Input label="Total Cost ($) *" type="number" min="0" step="0.01" value={form.totalCost}
+                onChange={(e) => setForm({ ...form, totalCost: e.target.value })} />
               <p className="text-xs text-ink/45">Order lines are edited from the request creation flow.</p>
             </div>
             <div className="border-t border-line p-6 bg-ink-800/[0.02] flex gap-3">

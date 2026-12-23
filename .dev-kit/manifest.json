@@ -8,7 +8,7 @@
     ".codex/hooks.json": "644:823417265d5dc617d412cfadef4c072643164d01da4eafeddb6f2a4a62bae469",
     ".githooks/pre-commit": "755:16d07e8f5f4ff0c2099d41efd23fa9f81a418d645b83dd553de9dc430292bf91",
     ".githooks/pre-push": "755:4b1987f7553c5c32fd92e95cc85b92dca707810e2b4a07718dda7ee5ec60d193",
-    ".github/workflows/verification.yml": "644:a52b46b9a0b119390a04595fb96083ff03ead3f9b78bd17a9fb5028c7aa35e7d",
+    ".github/workflows/verification.yml": "644:8debf9b2171a59ca1620c058397e22654cda9dd09ec6eb2ff84c6d91e0b919b6",
     ".gitignore": "644:f7e3d43fd6134b0e47896a490c6ffd90e117299c60430e9bf4178fb1702f75d2",
     ".gitleaks.toml": "644:27630a96d6c55755cc37620f3933d5cab94b1eb78a726a32e11212972525d76e",
     ".scratch/.gitignore": "644:245498699e2ac2868024dd4309d0c3452f6f2320c77e7e17e21f3b45644727eb",
@@ -25,7 +25,7 @@
     "docs/agents/issue-tracker.md": "644:8f49a1f2dd7eb4ecba3e54c3eef5b029f99cbf6e4dc8d9da16ea1c0a6dff54b6",
     "docs/agents/triage-labels.md": "644:e0e687fed7994daa3167de734d13a66e32ec675ed27730b0cde6e93f60ba584a",
     "scripts/codex_hook.py": "644:5e4520b7bc48662d647f6622a603cac7ecdbd3fd33656231f632954e9947a003",
-    "scripts/dev_checks.py": "644:727504e437133d6e170e32b055580ce62b6adc97c0725e44cfab452c03cf4abc",
+    "scripts/dev_checks.py": "644:90483a0eea641235d9c35206b9421ac76166ceaa47b61fbef8913674c9149827",
     "scripts/install_ci_scanners.sh": "644:08f36e00cf0026822e32951b057245758ba9fdd0167a6a83d7062028a2c979e3"
   },
   "profile": "minimal",

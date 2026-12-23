@@ -69,11 +69,11 @@ export default function OrganizationPage() {
 
     try {
       await api.organizations.invite(inviteEmail, inviteRole);
-      setSuccess(`Invitation sent to ${inviteEmail}`);
+      setSuccess(`Pending invitation recorded for ${inviteEmail}`);
       setInviteEmail('');
       await loadOrganization(); // Reload to show new invite
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to send invitation');
+      setError(err instanceof Error ? err.message : 'Failed to record invitation');
     }
 
     setInviting(false);
@@ -175,7 +175,7 @@ export default function OrganizationPage() {
           <div className="lio-card p-6 mb-6">
             <h2 className="text-xl font-semibold tracking-tight text-ink mb-1">Invite New Member</h2>
             <p className="text-sm text-ink/50 mb-4">
-              Invites are tracked in the app — no emails are sent.
+              The dashboard records pending invitations. Invite delivery and acceptance are unfinished.
             </p>
             <form onSubmit={handleInvite} className="flex flex-col sm:flex-row gap-3">
               <Input
@@ -197,7 +197,7 @@ export default function OrganizationPage() {
                 <option value="admin">Admin</option>
               </select>
               <Button type="submit" loading={inviting} disabled={inviting} className="min-w-[140px]">
-                Send Invite
+                Record Invitation
               </Button>
             </form>
           </div>

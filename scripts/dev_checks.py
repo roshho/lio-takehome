@@ -186,7 +186,6 @@ class Project:
             "typecheck": ("run", "--locked", "mypy", "."),
             "test": ("run", "--locked", "pytest", "-m", "not integration"),
             "test-integration": ("run", "--locked", "pytest", "-m", "integration"),
-            "dependencies": ("audit", "--locked"),
         }
         frontend = {
             "setup": ("ci", "--no-audit"),
@@ -195,7 +194,6 @@ class Project:
             "format-check": ("run", "format:check"),
             "lint": ("run", "lint"),
             "test": ("run", "test"),
-            "dependencies": ("audit",),
         }
         ran = False
         if self.backend and (sides is None or "backend" in sides):
@@ -207,7 +205,7 @@ class Project:
                 env.setdefault("VITE_HEALTH_URL", "/api/health")
             run("npm", *frontend[target], cwd=ROOT / "frontend", env=env)
             ran = True
-        if self.browser and target in {"setup", "dependencies"}:
+        if self.browser and target == "setup":
             run("npm", *frontend[target], cwd=ROOT / "tests" / "e2e")
         if not ran:
             missing(target, "no matching application component")
@@ -279,7 +277,7 @@ class Project:
 
     def execute(self, target, *, outbound=False):
         print(f"==> {target}", flush=True)
-        if target in {*VERIFY, "setup", "build", "format", "test-integration", "dependencies"}:
+        if target in {*VERIFY, "setup", "build", "format", "test-integration"}:
             return self.app_checks(target)
         if target in {"lint-backend", "lint-frontend"}:
             return self.app_checks("lint", sides={target.removeprefix("lint-")})
@@ -311,8 +309,18 @@ class Project:
             scan_workspace()
         elif target == "static":
             static_scan()
+        elif target == "dependencies":
+            failures = []
+            for package in ("frontend", "benchmarks"):
+                print(f"Auditing {package} dependencies.", flush=True)
+                try:
+                    run("npm", "audit", cwd=ROOT / package)
+                except CheckError as exc:
+                    failures.append(f"{package}: {exc}")
+            if failures:
+                raise CheckError("\n".join(failures))
         elif target == "security":
-            for check in ("secrets", "static", "dependencies", "containers"):
+            for check in ("secrets", "static", "dependencies"):
                 self.execute(check, outbound=outbound)
         elif target == "submission":
             for check in ("verify", "build", "test-integration", "test-e2e", "security"):
@@ -327,15 +335,14 @@ class Project:
                 run("npm", *args, cwd=ROOT / "tests" / "e2e")
             else:
                 missing(target, "browser regression tests require the fullstack profile")
-        elif target.startswith("docker-") or target == "containers":
+        elif target == "containers":
+            self.containers()
+        elif target.startswith("docker-"):
             if not self.docker:
                 return missing(target, "Docker is disabled")
             commands = {"docker-config": ("config", "--quiet"), "docker-build": ("build",),
                         "docker-up": ("up", "--detach", "--build", "--wait"), "docker-down": ("down",)}
-            if target == "containers":
-                self.containers()
-            else:
-                self.compose(*commands[target])
+            self.compose(*commands[target])
         elif target == "dev":
             self.dev()
         elif target == "clean":

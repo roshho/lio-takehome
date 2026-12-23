@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { errors, expect, test } from '@playwright/test';
 import {
   addManualLine, attachJson, createRequest, groupField, groupLabel, makeQuotePdf,
-  openRequestForm, selectedGroup, signIn, titleField, uploadQuote, vendorField,
+  openRequestForm, orderLineField, orderLineHeading, selectedGroup, signIn, titleField,
+  uploadQuote, vendorField,
 } from './browser.mjs';
 
 const uniqueTitle = (title) => `[Case benchmark ${randomUUID().slice(0, 8)}] ${title}`;
@@ -15,6 +16,32 @@ test('@smoke the Acme requester can open a blank request', async ({ page }) => {
   await expect(vendorField(page)).toHaveValue('');
   await expect(page.locator('form input[type=file]')).toBeEnabled();
   await expect(groupField(page).getByRole('option', { name: /Electrical Engineering/ }).first()).toHaveCount(1);
+});
+
+test('@smoke a double click saves one request with the typed fractional quantity', async ({ page }) => {
+  await signIn(page);
+  await openRequestForm(page);
+  const title = uniqueTitle('Fractional quantity');
+  await page.getByLabel(/requestor name/i).fill('Case Benchmark');
+  await titleField(page).fill(title);
+  await vendorField(page).fill('Benchmark Supply Company');
+  await groupField(page).selectOption({ index: 1 });
+  await addManualLine(page, { description: 'Nylon cable sleeve', unitPrice: 20, unit: 'meter' });
+  const line = orderLineHeading(page).last().locator('../..');
+  const amount = orderLineField(line, 'Amount');
+  await amount.clear();
+  await amount.pressSequentially('0.5');
+  await expect(amount).toHaveValue('0.5');
+  await expect(line.getByText('$10.00', { exact: true })).toBeVisible();
+
+  const submit = page.getByRole('button', { name: 'Create Request' });
+  await submit.dblclick();
+  await expect(submit).toBeDisabled();
+  await expect(page).toHaveURL(/\/dashboard\/requests\/?$/);
+  const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: title, exact: true }) });
+  await expect(row).toHaveCount(1);
+  await row.getByRole('link', { name: 'View' }).click();
+  await expect(page.getByText('0.5 meter × $20.00', { exact: true })).toBeVisible();
 });
 
 // Ground truth from backend/app/data/articles.py. The supplied catalog belongs to Acme.

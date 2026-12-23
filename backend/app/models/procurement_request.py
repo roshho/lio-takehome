@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime
+from decimal import Decimal
 
 from sqlalchemy import (
     JSON,
@@ -65,7 +66,7 @@ class ProcurementRequest(Base, TimestampMixin):
     )
 
     # Financial
-    total_cost: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    total_cost: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
 
     # Multi-tenancy (added in migration 003, nullable for backward compatibility)
     organization_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -94,11 +95,11 @@ class OrderLine(Base, CreatedAtMixin):
     )
 
     position_description: Mapped[str] = mapped_column(Text, nullable=False)
-    unit_price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    unit_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     # NUMERIC(12, 4) since migration 004 — supports decimal quantities (e.g. 1.28 m).
-    amount: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 4), nullable=False)
     unit: Mapped[str] = mapped_column(Text, nullable=False)
-    total_price: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    total_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     line_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     request: Mapped["ProcurementRequest"] = relationship(back_populates="order_lines")

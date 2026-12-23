@@ -2,9 +2,11 @@
 
 Run with: python -m pytest tests/ -q   (or plainly: python tests/test_smoke.py)
 """
+import asyncio
 import io
 import json
 import uuid
+from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -18,6 +20,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
 from app.models import Article, ArticleEmbedding, CommodityGroup, RequestActivity, Supplier
+from app.routers import pdf
 from app.schemas.extraction import ExtractedVendorData, OrderLineData
 from app.seed import seed
 from app.services import article_search, extraction
@@ -386,10 +389,18 @@ def test_full_user_journey():
         )
 
 
-def test_pdf_parse():
+def test_pdf_parse(monkeypatch):
     # Build a tiny real PDF in memory, then round-trip it through the endpoint.
     from pypdf import PdfWriter
 
+    extract_text = pdf.extract_text
+
+    def extract_in_worker(content):
+        with pytest.raises(RuntimeError):
+            asyncio.get_running_loop()
+        return extract_text(content)
+
+    monkeypatch.setattr(pdf, "extract_text", extract_in_worker)
     writer = PdfWriter()
     writer.add_blank_page(width=200, height=200)
     buf = io.BytesIO()
@@ -469,7 +480,7 @@ def test_activity_log_and_document():
     writer.write(buf)
     r = client.put(
         f"/requests/{rid}/document",
-        files={"file": ("offer.pdf", buf.getvalue(), "application/pdf")},
+        files={"file": ("Angebot – March.pdf", buf.getvalue(), "application/pdf")},
         headers=_auth(admin),
     )
     assert r.status_code == 204, r.text
@@ -479,8 +490,9 @@ def test_activity_log_and_document():
     assert r.status_code == 200
     actions = [a["action"] for a in r.json()]
     assert set(actions) == {
-        "created", "updated", "approved", "status_changed", "document_attached"
+        "created", "updated", "approved", "status_changed", "document_attached", "approval_invalidated"
     }
+    assert client.get(f"/requests/{rid}", headers=_auth(admin)).json()["approval_status"] == "pending"
     updated_entry = next(a for a in r.json() if a["action"] == "updated")
     assert set(updated_entry["detail"]["changed_fields"]) == {
         "title", "total_cost", "order_lines"
@@ -490,6 +502,7 @@ def test_activity_log_and_document():
     r = client.get(f"/requests/{rid}/document", headers=_auth(admin))
     assert r.status_code == 200
     assert r.headers["content-type"] == "application/pdf"
+    assert r.headers["content-disposition"] == "inline; filename*=UTF-8''Angebot%20%E2%80%93%20March.pdf"
     assert r.content[:4] == b"%PDF"
 
     client.delete(f"/requests/{rid}", headers=_auth(admin))
@@ -513,13 +526,34 @@ def test_extraction_without_api_key(monkeypatch):
     assert r.json()["success"] is False
 
 
+def test_extraction_releases_connection_and_hides_provider_errors(monkeypatch, caplog):
+    with TestingSession() as db:
+        def fail(**_):
+            assert not db.in_transaction()
+            raise RuntimeError("provider diagnostic")
+
+        provider = Mock()
+        provider.chat.completions.create.side_effect = fail
+        openai = Mock(return_value=nullcontext(provider))
+        monkeypatch.setattr(extraction.settings, "openai_api_key", "test-key")
+        monkeypatch.setattr(extraction, "OpenAI", openai)
+
+        result = extraction.extract_vendor_data("Vendor quote", db)
+
+    openai.assert_called_once_with(api_key="test-key", timeout=30.0, max_retries=0)
+    assert not result.success
+    assert result.error == "Failed to extract vendor data. Please try again."
+    assert "RuntimeError" in caplog.text
+    assert "provider diagnostic" not in caplog.text
+
+
 def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong(monkeypatch):
     monkeypatch.setattr(extraction.settings, "openai_api_key", "test-key")
     provider = Mock()
     provider.chat.completions.create.return_value.choices = [Mock(message=Mock(
         content='{"vendorName":"Hartwell Industrial Tools","vatId":null,"totalCost":17000}',
     ))]
-    monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=provider))
+    monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=nullcontext(provider)))
     token = client.post(
         "/auth/signin", json={"email": "requester@acme.com", "password": "demo1234"},
     ).json()["access_token"]
@@ -765,6 +799,10 @@ def test_article_suggestions_use_real_embeddings_for_synonyms_and_typos():
     )
     assert _suggest(token, "banana")["total"] == 0
 
+    worktables = _suggest(token, "office worktable", limit=100)
+    assert worktables["limited"] is False
+    assert len({a["description"] for a in worktables["items"]}) <= 3
+
     # the request vendor wins ties between articles that share a description
     suppliers = sorted({a["supplier_name"] for a in _suggest(token, "notebook", limit=100)["items"]})
     assert len(suppliers) > 1
@@ -944,6 +982,29 @@ def test_approval_flow_with_roles():
     )
     assert r.status_code == 409
 
+    url = f"/requests/{request_id}"
+    update = dict(payload, title="Laptop purchase")
+    r = client.put(url, json=update, headers=_auth(requester))
+    assert r.status_code == 200, r.text
+    assert r.json()["approval_status"] == "approved"
+    assert client.delete(url, headers=_auth(requester)).status_code == 403
+
+    # Reprice the order below the threshold after a buyer has already decided it.
+    revised = dict(update, totalCost=1400, orderLines=[dict(payload["orderLines"][0], amount=1, totalPrice=1400)])
+    r = client.put(url, json=revised, headers=_auth(requester))
+    assert r.status_code == 200, r.text
+    assert r.json()["approval_status"] == "pending"
+    assert r.json()["approved_by"] is None and r.json()["approved_at"] is None
+    activity = client.get(f"{url}/activity", headers=_auth(requester)).json()
+    event, = [entry for entry in activity if entry["action"] == "approval_invalidated"]
+    assert event["detail"] == {"from": "approved", "to": "pending"}
+    assert client.delete(url, headers=_auth(requester)).status_code == 403
+
+    r = client.put(url, json=dict(revised, totalCost=1450), headers=_auth(requester))
+    assert r.status_code == 200, r.text
+    assert r.json()["approval_status"] == "pending"
+    assert client.patch(f"{url}/approval", json={"decision": "approved"}, headers=_auth(buyer)).status_code == 200
+
     # admins can also decide; rejection works
     r = client.post("/requests", json=payload, headers=_auth(requester))
     second_id = r.json()["id"]
@@ -968,6 +1029,32 @@ def test_approval_flow_with_roles():
     # cleanup: remove the demo-org requests this test created
     for rid in (request_id, second_id):
         client.delete(f"/requests/{rid}", headers=_auth(admin))
+
+
+def test_requester_can_read_but_cannot_change_a_colleagues_request():
+    buyer = _auth(_signin("buyer@acme.com"))
+    requester = _auth(_signin("requester@acme.com"))
+    payload = {
+        "requestorName": "Bea Buyer",
+        "titleShortDescription": "Desk lights",
+        "vendorName": "FurnitureCo",
+        "commodityGroupId": 15,
+        "totalCost": 300,
+        "orderLines": [
+            {"positionDescription": "Desk light", "unitPrice": 150, "amount": 2, "unit": "pc", "totalPrice": 300}
+        ],
+    }
+    r = client.post("/requests", json=payload, headers=buyer)
+    assert r.status_code == 201, r.text
+    url = f"/requests/{r.json()['id']}"
+    assert client.get(url, headers=requester).status_code == 200
+    assert client.put(url, json=dict(payload, title="Desk lights"), headers=requester).status_code == 403
+    assert client.patch(f"{url}/status", json={"status": "closed"}, headers=requester).status_code == 403
+    assert client.put(
+        f"{url}/document", files={"file": ("offer.pdf", b"%PDF", "application/pdf")}, headers=requester
+    ).status_code == 403
+    assert client.delete(url, headers=requester).status_code == 403
+    assert client.delete(url, headers=buyer).status_code == 204
 
 
 def test_acme_approval_threshold_uses_final_total():
@@ -1006,6 +1093,19 @@ def test_acme_approval_threshold_uses_final_total():
     assert response.json()["approval_status"] == "pending"
     response = client.put(url, json=update, headers=acme)
     assert response.json()["approval_status"] == "not_required"
+
+    # A vendor discount is retained on the quote while gross line value drives review.
+    volume_pricing = dict(update, orderLines=[
+        {"positionDescription": "Worktable installation", "unitPrice": 1600, "amount": 1.25, "unit": "hours", "totalPrice": 1900},
+        {"positionDescription": "Courtesy discount", "unitPrice": -100, "amount": 1, "unit": "pc", "totalPrice": -100},
+    ])
+    response = client.put(url, json=volume_pricing, headers=acme)
+    assert response.status_code == 200, response.text
+    assert response.json()["total_cost"] == 1999.99
+    assert response.json()["approval_status"] == "pending"
+
+    volume_pricing["orderLines"][0]["amount"] = 0
+    assert client.put(url, json=volume_pricing, headers=acme).status_code == 422
 
     for total in (1999.996, 2000, 2000.01):
         response = client.post("/requests", json={**payload, "totalCost": total}, headers=acme)
@@ -1079,7 +1179,7 @@ def test_approval_threshold_and_commodity_rules_are_per_organization(monkeypatch
                                   "unit": "pc", "totalPrice": total}]}
         provider = Mock()
         provider.chat.completions.create.return_value.choices = [Mock(message=Mock(content=json.dumps(answer)))]
-        monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=provider))
+        monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=nullcontext(provider)))
         return client.post("/extraction", json={"text": "Quote"}, headers=_auth(who)).json()["data"]["commodityGroupId"]
 
     assert extract_as(token, "Euro pallets", 400) == mine["IT Hardware"]
@@ -1190,8 +1290,9 @@ def test_org_settings_admin_only():
 
 if __name__ == "__main__":
     test_full_user_journey()
-    test_pdf_parse()
-    test_extraction_without_api_key()
+    with pytest.MonkeyPatch.context() as patch:
+        test_pdf_parse(patch)
+        test_extraction_without_api_key(patch)
     test_activity_log_and_document()
     test_commodity_groups_expanded()
     test_suppliers_seeded_with_empty_descriptions()

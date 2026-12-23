@@ -172,7 +172,8 @@ export interface RequestActivity {
   id: string;
   request_id: string;
   actor_id: string | null;
-  action: 'created' | 'updated' | 'status_changed' | 'approved' | 'rejected' | 'document_attached';
+  action: 'created' | 'updated' | 'status_changed' | 'approved' | 'rejected' | 'document_attached'
+    | 'approval_requirement_changed' | 'approval_invalidated';
   summary: string;
   detail: Record<string, unknown> | null;
   created_at: string;

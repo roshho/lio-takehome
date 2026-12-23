@@ -1,9 +1,10 @@
 import uuid
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Response, UploadFile, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.deps import get_current_membership, require_buyer_or_admin
@@ -19,6 +20,7 @@ from app.models import (
 )
 from app.schemas.requests import (
     ApprovalDecision,
+    OrderLineIn,
     RequestActivityOut,
     RequestCreate,
     RequestOut,
@@ -41,6 +43,9 @@ _FIELD_LABELS = {
     "department": "department",
     "order_lines": "order lines",
 }
+_APPROVAL_FIELDS = {"vendor_name", "vat_id", "commodity_group_id", "department", "total_cost", "order_lines"}
+_CENT = Decimal("0.01")
+_QUANTITY_STEP = Decimal("0.0001")
 
 
 def _load_request_options():
@@ -70,6 +75,16 @@ def _get_org_request(
             detail="Request not found or you do not have permission to access it",
         )
     return request
+
+
+def _require_request_editor(request: ProcurementRequest, membership: OrganizationMember) -> None:
+    if membership.role not in ("buyer", "admin") and membership.user_id != (
+        request.created_by or request.user_id
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the request creator, a buyer, or an admin can modify this request.",
+        )
 
 
 def _validate_commodity_group(db: Session, commodity_group_id: int) -> None:
@@ -123,15 +138,26 @@ def _apply_approval_policy(
     if threshold is None and request.approval_status != "not_required":
         return
 
-    db.flush()
-    db.refresh(request, attribute_names=["total_cost"])
-    if threshold is not None and request.total_cost is not None and request.total_cost < Decimal(str(threshold)):
+    # Discounts are kept on the quote without offsetting goods that need buyer review.
+    gross_line_total = sum(
+        max(0, line.total_price, _at_precision(line.amount * line.unit_price, _CENT))
+        for line in request.order_lines
+    )
+    approval_total = max(request.total_cost or 0, gross_line_total)
+    if threshold is not None and approval_total < Decimal(str(threshold)):
+        was_decided = db.scalar(
+            select(RequestActivity.id)
+            .where(RequestActivity.request_id == request.id, RequestActivity.action == "approval_invalidated")
+            .limit(1)
+        )
+        if was_decided:
+            return
         approval_status = "not_required"
-        summary = f"Approval not required: the total is below the ${threshold:,.2f} threshold"
+        summary = f"Approval not required because the purchase value is below ${threshold:,.2f}"
     else:
         approval_status = "pending"
         summary = "Buyer approval required" + (
-            f": the total is at or above the ${threshold:,.2f} threshold" if threshold is not None
+            f" because the purchase value is at least ${threshold:,.2f}" if threshold is not None
             else " by the organization's policy"
         )
 
@@ -147,14 +173,48 @@ def _apply_approval_policy(
         request.approval_status = approval_status
 
 
+def _invalidate_approval(db: Session, request: ProcurementRequest) -> None:
+    if request.approval_status not in ("approved", "rejected"):
+        return
+    _log_activity(
+        db,
+        request.id,
+        None,
+        "approval_invalidated",
+        "Request changed and needs a new buyer decision",
+        {"from": request.approval_status, "to": "pending"},
+    )
+    request.approval_status = "pending"
+    request.approved_by = None
+    request.approved_at = None
+
+
+def _at_precision(value: float | Decimal, step: Decimal) -> Decimal:
+    return Decimal(str(value)).quantize(step, rounding=ROUND_HALF_UP)
+
+
+def _make_order_lines(lines: list[OrderLineIn]) -> list[OrderLine]:
+    return [
+        OrderLine(
+            position_description=line.position_description,
+            unit_price=_at_precision(line.unit_price, _CENT),
+            amount=_at_precision(line.amount, _QUANTITY_STEP),
+            unit=line.unit,
+            total_price=_at_precision(line.total_price, _CENT),
+            line_order=index + 1,
+        )
+        for index, line in enumerate(lines)
+    ]
+
+
 def _order_lines_signature(lines) -> list[tuple]:
     return [
         (
             line.position_description,
-            float(line.unit_price),
-            float(line.amount),
+            _at_precision(line.unit_price, _CENT),
+            _at_precision(line.amount, _QUANTITY_STEP),
             line.unit,
-            float(line.total_price),
+            _at_precision(line.total_price, _CENT),
         )
         for line in lines
     ]
@@ -173,7 +233,7 @@ def _changed_fields(request: ProcurementRequest, payload: RequestUpdate) -> list
         changed.append("vat_id")
     if request.commodity_group_id != payload.commodity_group_id:
         changed.append("commodity_group_id")
-    if request.total_cost is None or float(request.total_cost) != payload.total_cost:
+    if request.total_cost != _at_precision(payload.total_cost, _CENT):
         changed.append("total_cost")
     if (request.department or "") != (payload.department or ""):
         changed.append("department")
@@ -229,23 +289,13 @@ def create_request(
         vendor_name=payload.vendor_name,
         vat_id=payload.vat_id,
         commodity_group_id=payload.commodity_group_id,
-        total_cost=payload.total_cost,
+        total_cost=_at_precision(payload.total_cost, _CENT),
         department=payload.department,
         organization_id=membership.organization_id,
         created_by=membership.user_id,
         status="open",
     )
-    request.order_lines = [
-        OrderLine(
-            position_description=line.position_description,
-            unit_price=line.unit_price,
-            amount=line.amount,
-            unit=line.unit,
-            total_price=line.total_price,
-            line_order=index + 1,
-        )
-        for index, line in enumerate(payload.order_lines)
-    ]
+    request.order_lines = _make_order_lines(payload.order_lines)
     db.add(request)
     db.flush()
     _log_activity(db, request.id, membership.user_id, "created", "Request created")
@@ -264,6 +314,7 @@ def update_request(
     db: Session = Depends(get_db),
 ) -> RequestOut:
     request = _get_org_request(db, request_id, membership.organization_id, lock=True)
+    _require_request_editor(request, membership)
     _validate_commodity_group(db, payload.commodity_group_id)
     _enforce_required_fields(db, membership.organization_id, payload)
 
@@ -274,21 +325,11 @@ def update_request(
     request.vendor_name = payload.vendor_name
     request.vat_id = payload.vat_id
     request.commodity_group_id = payload.commodity_group_id
-    request.total_cost = payload.total_cost
+    request.total_cost = _at_precision(payload.total_cost, _CENT)
     request.department = payload.department
 
-    # Replace order lines (same semantics as the original delete-and-insert).
-    request.order_lines = [
-        OrderLine(
-            position_description=line.position_description,
-            unit_price=line.unit_price,
-            amount=line.amount,
-            unit=line.unit,
-            total_price=line.total_price,
-            line_order=index + 1,
-        )
-        for index, line in enumerate(payload.order_lines)
-    ]
+    if "order_lines" in changed:
+        request.order_lines = _make_order_lines(payload.order_lines)
 
     if changed:
         labels = [_FIELD_LABELS.get(f, f) for f in changed]
@@ -300,7 +341,9 @@ def update_request(
             f"Updated {', '.join(labels)}",
             {"changed_fields": changed},
         )
-    if "total_cost" in changed:
+    if _APPROVAL_FIELDS.intersection(changed) and request.approval_status in ("approved", "rejected"):
+        _invalidate_approval(db, request)
+    elif {"total_cost", "order_lines"}.intersection(changed):
         _apply_approval_policy(db, request, membership.organization)
     db.commit()
 
@@ -315,7 +358,8 @@ def update_status(
     membership: OrganizationMember = Depends(get_current_membership),
     db: Session = Depends(get_db),
 ) -> RequestOut:
-    request = _get_org_request(db, request_id, membership.organization_id)
+    request = _get_org_request(db, request_id, membership.organization_id, lock=True)
+    _require_request_editor(request, membership)
 
     if request.status != payload.status:
         _log_activity(
@@ -385,20 +429,21 @@ def get_activity(
 
 
 @router.put("/{request_id}/document", status_code=status.HTTP_204_NO_CONTENT)
-async def upload_document(
+def upload_document(
     request_id: uuid.UUID,
     file: UploadFile,
     membership: OrganizationMember = Depends(get_current_membership),
     db: Session = Depends(get_db),
 ) -> None:
     """Attach (or replace) the original PDF for a request."""
-    request = _get_org_request(db, request_id, membership.organization_id)
+    request = _get_org_request(db, request_id, membership.organization_id, lock=True)
+    _require_request_editor(request, membership)
 
     if file.content_type not in ("application/pdf", "application/x-pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Please upload a PDF file"
         )
-    content = await file.read()
+    content = file.file.read(MAX_PDF_BYTES + 1)
     if len(content) > MAX_PDF_BYTES:
         raise HTTPException(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
@@ -408,6 +453,8 @@ async def upload_document(
     document = db.scalar(
         select(RequestDocument).where(RequestDocument.request_id == request.id)
     )
+    if document is None or document.content != content:
+        _invalidate_approval(db, request)
     if document is None:
         document = RequestDocument(request_id=request.id)
         db.add(document)
@@ -439,10 +486,16 @@ def get_document(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="No document attached"
         )
+    encoded_name = quote(document.filename, safe="")
+    disposition = (
+        f'inline; filename="{document.filename}"'
+        if encoded_name == document.filename
+        else f"inline; filename*=UTF-8''{encoded_name}"
+    )
     return Response(
         content=document.content,
         media_type=document.content_type,
-        headers={"Content-Disposition": f'inline; filename="{document.filename}"'},
+        headers={"Content-Disposition": disposition},
     )
 
 
@@ -452,6 +505,26 @@ def delete_request(
     membership: OrganizationMember = Depends(get_current_membership),
     db: Session = Depends(get_db),
 ) -> None:
-    request = _get_org_request(db, request_id, membership.organization_id)
+    request = _get_org_request(db, request_id, membership.organization_id, lock=True)
+    _require_request_editor(request, membership)
+    if membership.role == "requester" and (
+        request.approval_status == "approved"
+        or db.scalar(
+            select(RequestActivity.id)
+            .where(
+                RequestActivity.request_id == request.id,
+                or_(
+                    RequestActivity.action == "approved",
+                    (RequestActivity.action == "approval_invalidated")
+                    & (RequestActivity.detail["from"].as_string() == "approved"),
+                ),
+            )
+            .limit(1)
+        )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only buyers and admins can delete a request that has been approved.",
+        )
     db.delete(request)  # order lines, activity, document cascade
     db.commit()

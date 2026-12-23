@@ -11,7 +11,7 @@ from app.data.acme_commodity_rules import ACME_SETTINGS, EXTRA_COMMODITY_GROUPS
 from app.db.base import Base
 from app.models import CommodityGroup, OrderLine, Organization, ProcurementRequest, User
 from app.schemas.extraction import ExtractedVendorData, OrderLineData
-from app.services import commodity_rules
+from app.services import article_search, commodity_rules
 from app.services.commodity_rules import apply_booking_examples, apply_commodity_rules, offered_groups
 
 KEYWORDS = ["tie", "toner", "subscription", "goggles"]
@@ -110,6 +110,19 @@ def test_embedding_failure_keeps_the_models_choice(db, monkeypatch):
 
     monkeypatch.setattr(commodity_rules, "ensure_embeddings", fail)
     assert book(db, quote("Zip tie assortment")) == "Software"
+
+
+def test_booking_releases_connection_before_embeddings(db, monkeypatch):
+    monkeypatch.undo()  # use the real ensure_embeddings
+    monkeypatch.setattr(settings, "openai_api_key", "test-key")
+    monkeypatch.setattr(article_search, "_vectors", {})
+
+    def embed(texts):
+        assert not db.in_transaction()
+        return list(fake_embeddings(db, texts).values())
+
+    monkeypatch.setattr(article_search, "_embed", embed)
+    assert book(db, quote("Zip tie assortment")) == "Electrical Engineering"
 
 
 def test_rules_report_whether_they_booked(db):

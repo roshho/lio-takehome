@@ -160,7 +160,7 @@ def extract_vendor_data(
     organization_settings: dict | None = None,
     organization_id: uuid.UUID | None = None,
 ) -> ExtractionResponse:
-    """Extract vendor data and classify commodity group in one AI call."""
+    """Extract and classify vendor data. Call with no pending writes in the session."""
     if not pdf_text or not pdf_text.strip():
         return ExtractionResponse(success=False, error="No text provided for extraction")
 
@@ -186,18 +186,20 @@ def extract_vendor_data(
     commodity_groups_list = "\n".join(
         f"{g.id} | {g.category} | {g.name}" for g in commodity_groups
     )
+    # Release the connection used for authentication and catalog reads before waiting on OpenAI.
+    db.commit()
 
     try:
-        client = OpenAI(api_key=settings.openai_api_key)
-        response = client.chat.completions.create(
-            model=settings.openai_model,
-            messages=[
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": _build_prompt(pdf_text, commodity_groups_list)},
-            ],
-            max_completion_tokens=4000,
-            temperature=0,
-        )
+        with OpenAI(api_key=settings.openai_api_key, timeout=30.0, max_retries=0) as client:
+            response = client.chat.completions.create(
+                model=settings.openai_model,
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": _build_prompt(pdf_text, commodity_groups_list)},
+                ],
+                max_completion_tokens=4000,
+                temperature=0,
+            )
 
         content = response.choices[0].message.content
         if not content:
@@ -207,8 +209,10 @@ def extract_vendor_data(
             json.loads(_strip_markdown_fences(content))
         )
     except Exception as exc:  # noqa: BLE001 — mirror the original catch-all
-        logger.exception("Error extracting vendor data")
-        return ExtractionResponse(success=False, error=str(exc))
+        logger.warning("Vendor extraction failed (%s)", type(exc).__name__)
+        return ExtractionResponse(
+            success=False, error="Failed to extract vendor data. Please try again."
+        )
 
     printed_totals = {float(value.replace(",", "")) for value in PRINTED_GRAND_TOTAL.findall(pdf_text)}
     if len(printed_totals) == 1:

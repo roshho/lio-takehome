@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation } from '@tanstack/react-query';
 import * as api from '@/lib/api';
@@ -8,13 +8,10 @@ import { useCommodityGroups } from '@/lib/hooks/useCommodityGroups';
 import { Button, Input, Alert, Loader } from '@/components/base';
 import { CatalogSuggestions } from './CatalogSuggestions';
 
-interface OrderLine {
-  positionDescription: string;
-  unitPrice: number;
-  amount: number;
-  unit: string;
-  totalPrice: number;
-}
+type OrderLine = Omit<api.OrderLineInput, 'unitPrice' | 'amount'> & {
+  unitPrice: string;
+  amount: string;
+};
 
 const subtotalInCents = (lines: OrderLine[]) =>
   lines.reduce((sum, line) => sum + Math.round(line.totalPrice * 100), 0);
@@ -40,6 +37,8 @@ export default function NewRequestPage() {
   const [success, setSuccess] = useState('');
   const [warning, setWarning] = useState('');
   const [extracting, setExtracting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const submitLock = useRef(false);
 
   // PDF parsing mutation
   const parsePDFMutation = useMutation({
@@ -86,7 +85,11 @@ export default function NewRequestPage() {
       setVendorName(extracted.vendorName || '');
       setVatId(extracted.vatId || '');
       setDepartment(extracted.department || '');
-      const lines = extracted.orderLines || [];
+      const lines = (extracted.orderLines || []).map((line) => ({
+        ...line,
+        unitPrice: String(line.unitPrice),
+        amount: String(line.amount),
+      }));
       setOrderLines(lines);
       const adjustment = extracted.totalCost
         ? Math.round(extracted.totalCost * 100) - subtotalInCents(lines)
@@ -125,8 +128,8 @@ export default function NewRequestPage() {
       ...orderLines,
       {
         positionDescription: '',
-        unitPrice: 0,
-        amount: 1,
+        unitPrice: '0',
+        amount: '1',
         unit: '',
         totalPrice: 0,
       },
@@ -134,13 +137,13 @@ export default function NewRequestPage() {
   };
 
   // Update order line
-  const updateOrderLine = (index: number, field: keyof OrderLine, value: string | number) => {
+  const updateOrderLine = (index: number, field: Exclude<keyof OrderLine, 'totalPrice'>, value: string) => {
     const updated = [...orderLines];
     updated[index] = { ...updated[index], [field]: value };
 
     // Auto-calculate total price
     if (field === 'unitPrice' || field === 'amount') {
-      updated[index].totalPrice = updated[index].unitPrice * updated[index].amount;
+      updated[index].totalPrice = Number(updated[index].unitPrice) * Number(updated[index].amount);
     }
 
     setOrderLines(updated);
@@ -154,6 +157,7 @@ export default function NewRequestPage() {
   // Submit form
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitLock.current || extracting) return;
     setError('');
     setSuccess('');
     setWarning('');
@@ -171,6 +175,9 @@ export default function NewRequestPage() {
       return;
     }
 
+    submitLock.current = true;
+    setSaving(true);
+
     try {
       const created = await api.requests.create({
         requestorName,
@@ -180,7 +187,11 @@ export default function NewRequestPage() {
         commodityGroupId: commodityGroupId,
         totalCost,
         department,
-        orderLines,
+        orderLines: orderLines.map((line) => ({
+          ...line,
+          unitPrice: Number(line.unitPrice),
+          amount: Number(line.amount),
+        })),
       });
 
       // Attach the original PDF (if one was uploaded) so it shows on the detail page.
@@ -199,6 +210,8 @@ export default function NewRequestPage() {
         router.refresh();
       }, 1500);
     } catch (err) {
+      submitLock.current = false;
+      setSaving(false);
       setError(err instanceof Error ? err.message : 'Failed to create request');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -233,7 +246,7 @@ export default function NewRequestPage() {
               onChange={handleFileChange}
               className="hidden"
               id="pdf-upload"
-              disabled={extracting}
+              disabled={extracting || saving}
             />
             <label htmlFor="pdf-upload" className="cursor-pointer">
               {extracting ? (
@@ -275,7 +288,7 @@ export default function NewRequestPage() {
                     />
                   </svg>
                   <p className="mt-2 text-sm text-gray-600">
-                    Click to upload or drag and drop
+                    Click to upload
                   </p>
                   <p className="mt-1 text-xs text-gray-500">PDF up to 10MB</p>
                 </div>
@@ -404,7 +417,7 @@ export default function NewRequestPage() {
                       step="0.01"
                       value={line.unitPrice}
                       onChange={(e) =>
-                        updateOrderLine(index, 'unitPrice', parseFloat(e.target.value) || 0)
+                        updateOrderLine(index, 'unitPrice', e.target.value)
                       }
                       required
                     />
@@ -412,10 +425,11 @@ export default function NewRequestPage() {
                     <Input
                       label="Amount"
                       type="number"
-                      step="0.01"
+                      step="0.0001"
+                      min="0.0001"
                       value={line.amount}
                       onChange={(e) =>
-                        updateOrderLine(index, 'amount', parseFloat(e.target.value) || 1)
+                        updateOrderLine(index, 'amount', e.target.value)
                       }
                       required
                     />
@@ -470,11 +484,12 @@ export default function NewRequestPage() {
           <Button
             type="button"
             variant="outline"
+            disabled={saving}
             onClick={() => router.back()}
           >
             Cancel
           </Button>
-          <Button type="submit" size="lg">
+          <Button type="submit" size="lg" disabled={extracting} loading={saving}>
             Create Request
           </Button>
         </div>

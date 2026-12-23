@@ -7,6 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field
 RequestStatus = Literal["open", "in_progress", "closed"]
 ApprovalStatus = Literal["pending", "approved", "rejected", "not_required"]
 
+_MAX_PRICE = 9_999_999_999.99
+
 
 # ---------------------------------------------------------------------------
 # Inputs (camelCase — matches what the frontend forms already send)
@@ -14,10 +16,10 @@ ApprovalStatus = Literal["pending", "approved", "rejected", "not_required"]
 
 class OrderLineIn(BaseModel):
     position_description: str = Field(alias="positionDescription")
-    unit_price: float = Field(alias="unitPrice")
-    amount: float
+    unit_price: float = Field(alias="unitPrice", ge=-_MAX_PRICE, le=_MAX_PRICE, allow_inf_nan=False)
+    amount: float = Field(ge=0.0001, le=99_999_999.9999, allow_inf_nan=False)
     unit: str
-    total_price: float = Field(alias="totalPrice")
+    total_price: float = Field(alias="totalPrice", ge=-_MAX_PRICE, le=_MAX_PRICE, allow_inf_nan=False)
 
 
 class RequestCreate(BaseModel):
@@ -26,7 +28,7 @@ class RequestCreate(BaseModel):
     vendor_name: str = Field(alias="vendorName")
     vat_id: str | None = Field(default=None, alias="vatId")
     commodity_group_id: int = Field(alias="commodityGroupId")
-    total_cost: float = Field(alias="totalCost", ge=0, allow_inf_nan=False)
+    total_cost: float = Field(alias="totalCost", ge=0, le=_MAX_PRICE, allow_inf_nan=False)
     department: str | None = None
     order_lines: list[OrderLineIn] = Field(alias="orderLines", min_length=1)
 
@@ -37,7 +39,7 @@ class RequestUpdate(BaseModel):
     vendor_name: str = Field(alias="vendorName")
     vat_id: str | None = Field(default=None, alias="vatId")
     commodity_group_id: int = Field(alias="commodityGroupId")
-    total_cost: float = Field(alias="totalCost", ge=0, allow_inf_nan=False)
+    total_cost: float = Field(alias="totalCost", ge=0, le=_MAX_PRICE, allow_inf_nan=False)
     department: str | None = None
     order_lines: list[OrderLineIn] = Field(alias="orderLines")
 

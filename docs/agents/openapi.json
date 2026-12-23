@@ -685,6 +685,8 @@
       "OrderLineIn": {
         "properties": {
           "amount": {
+            "maximum": 99999999.9999,
+            "minimum": 0.0001,
             "title": "Amount",
             "type": "number"
           },
@@ -693,6 +695,8 @@
             "type": "string"
           },
           "totalPrice": {
+            "maximum": 9999999999.99,
+            "minimum": -9999999999.99,
             "title": "Totalprice",
             "type": "number"
           },
@@ -701,6 +705,8 @@
             "type": "string"
           },
           "unitPrice": {
+            "maximum": 9999999999.99,
+            "minimum": -9999999999.99,
             "title": "Unitprice",
             "type": "number"
           }
@@ -1007,6 +1013,7 @@
             "type": "string"
           },
           "totalCost": {
+            "maximum": 9999999999.99,
             "minimum": 0.0,
             "title": "Totalcost",
             "type": "number"
@@ -1257,6 +1264,7 @@
             "type": "string"
           },
           "totalCost": {
+            "maximum": 9999999999.99,
             "minimum": 0.0,
             "title": "Totalcost",
             "type": "number"
