@@ -10,8 +10,10 @@ from contextlib import nullcontext
 from pathlib import Path
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
+from openai import AuthenticationError
 from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
@@ -545,6 +547,32 @@ def test_extraction_releases_connection_and_hides_provider_errors(monkeypatch, c
     assert result.error == "Failed to extract vendor data. Please try again."
     assert "RuntimeError" in caplog.text
     assert "provider diagnostic" not in caplog.text
+
+
+def test_extraction_logs_openai_status_and_request_id_without_key_fragment(monkeypatch, caplog):
+    key_fragment = "fake-key-fragment"
+    provider = Mock()
+    provider.chat.completions.create.side_effect = AuthenticationError(
+        f"Incorrect API key provided: {key_fragment}",
+        response=httpx.Response(
+            401, headers={"x-request-id": "req_test"},
+            request=httpx.Request("POST", "https://api.openai.com/v1/chat/completions"),
+        ),
+        body=None,
+    )
+    monkeypatch.setattr(extraction.settings, "openai_api_key", "test-key")
+    monkeypatch.setattr(extraction, "OpenAI", Mock(return_value=nullcontext(provider)))
+
+    response = client.post(
+        "/extraction", json={"text": "Vendor quote"}, headers=_auth(_signin("requester@acme.com")),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["success"] is False
+    assert response.json()["error"] == "Failed to extract vendor data. Please try again."
+    assert key_fragment not in response.text
+    assert "AuthenticationError, OpenAI HTTP 401, request ID req_test" in caplog.text
+    assert key_fragment not in caplog.text
 
 
 def test_extraction_preserves_quote_when_tax_id_is_null_and_model_total_is_wrong(monkeypatch):

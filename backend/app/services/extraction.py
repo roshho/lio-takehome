@@ -4,7 +4,7 @@ import re
 import uuid
 from itertools import combinations
 
-from openai import OpenAI
+from openai import APIStatusError, OpenAI
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -209,7 +209,14 @@ def extract_vendor_data(
             json.loads(_strip_markdown_fences(content))
         )
     except Exception as exc:  # noqa: BLE001 — mirror the original catch-all
-        logger.warning("Vendor extraction failed (%s)", type(exc).__name__)
+        # OpenAI's error message can contain API key fragments.
+        if isinstance(exc, APIStatusError):
+            logger.warning(
+                "Vendor extraction failed (%s, OpenAI HTTP %s, request ID %s)",
+                type(exc).__name__, exc.status_code, exc.request_id,
+            )
+        else:
+            logger.warning("Vendor extraction failed (%s)", type(exc).__name__)
         return ExtractionResponse(
             success=False, error="Failed to extract vendor data. Please try again."
         )
