@@ -190,7 +190,7 @@ def extract_vendor_data(
     db.commit()
 
     try:
-        with OpenAI(api_key=settings.openai_api_key, timeout=30.0, max_retries=0) as client:
+        with OpenAI(api_key=settings.openai_api_key, timeout=90.0, max_retries=0) as client:
             response = client.chat.completions.create(
                 model=settings.openai_model,
                 messages=[

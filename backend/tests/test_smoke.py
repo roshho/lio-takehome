@@ -542,7 +542,7 @@ def test_extraction_releases_connection_and_hides_provider_errors(monkeypatch, c
 
         result = extraction.extract_vendor_data("Vendor quote", db)
 
-    openai.assert_called_once_with(api_key="test-key", timeout=30.0, max_retries=0)
+    openai.assert_called_once_with(api_key="test-key", timeout=90.0, max_retries=0)
     assert not result.success
     assert result.error == "Failed to extract vendor data. Please try again."
     assert "RuntimeError" in caplog.text
