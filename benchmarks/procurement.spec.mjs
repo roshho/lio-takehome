@@ -106,6 +106,62 @@ const commodityCases = [
   { key: 'software-subscription', item: 'Small software subscription, 2 seats, monthly', price: '24.00', unit: 'subscription', group: 'Office Supplies' },
 ];
 
+test('@settings an admin can change a booking rule and use it on the next quote', async ({ page, browser }) => {
+  const id = randomUUID().slice(0, 8);
+  await page.goto('/sign-up');
+  await page.getByLabel('Full Name').fill('Case Benchmark');
+  await page.getByLabel('Email', { exact: true }).fill(`booking-${id}@example.com`);
+  await page.getByLabel('Password', { exact: true }).fill('demo1234');
+  await page.getByRole('button', { name: 'Continue' }).click();
+  await page.getByLabel('Organization Name').fill(`Booking Benchmark ${id}`);
+  await page.getByRole('button', { name: 'Complete Setup' }).click();
+  await expect(page).toHaveURL(/\/dashboard\/?$/);
+
+  await page.getByRole('link', { name: 'Organization', exact: true }).click();
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const editor = page.getByRole('region', { name: 'Booking Rules' });
+  await settings.click();
+  await editor.getByRole('button', { name: 'Add rule' }).click();
+  const rule = editor.getByRole('group', { name: 'Rule 1' });
+  const pattern = rule.getByLabel('Match pattern');
+  const group = rule.getByLabel('Commodity group');
+  const save = editor.getByRole('button', { name: 'Save booking rules' });
+
+  await pattern.fill('(');
+  await group.selectOption('Electrical Engineering');
+  await save.click();
+  await expect(editor.getByRole('alert')).toContainText('invalid regular expression');
+  await expect(group).toHaveValue('Electrical Engineering');
+
+  await pattern.fill('toner');
+  await rule.getByLabel('Total below ($)').fill('100');
+  await save.click();
+  await expect(editor.getByRole('status')).toHaveText('Booking rules saved.');
+  await page.reload();
+  await settings.click();
+  await expect(pattern).toHaveValue('toner');
+  await expect(group).toHaveValue('Electrical Engineering');
+  await expect(rule.getByLabel('Total below ($)')).toHaveValue('100');
+
+  await group.selectOption('Office Equipment');
+  await save.click();
+  await expect(editor.getByRole('status')).toHaveText('Booking rules saved.');
+  await openRequestForm(page);
+  const toner = commodityCases.find(({ key }) => key === 'printer-toner');
+  const filename = `${toner.key}.pdf`;
+  await uploadQuote(page, await makeQuotePdf(browser, filename, toner.item, toner.price, toner.unit), filename);
+  await expect.poll(() => selectedGroup(page)).toMatch(groupLabel('Office Equipment'));
+
+  await page.getByRole('link', { name: 'Organization', exact: true }).click();
+  await settings.click();
+  await rule.getByRole('button', { name: 'Remove rule 1' }).click();
+  await save.click();
+  await expect(editor.getByRole('status')).toHaveText('Booking rules saved.');
+  await page.reload();
+  await settings.click();
+  await expect(editor.getByText('No booking rules configured.')).toBeVisible();
+});
+
 for (const item of commodityCases) {
   test(`@commodity Acme books ${item.key} under ${item.group}`, async ({ page, browser }, testInfo) => {
     await signIn(page);

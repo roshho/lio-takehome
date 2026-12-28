@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import * as api from '@/lib/api';
 import { Button, Input, Alert } from '@/components/base';
 import type { OrganizationMemberWithProfile, OrganizationInvite } from '@/types/database';
+import { CommodityRulesEditor } from './CommodityRulesEditor';
 
 type Tab = 'members' | 'settings';
 
@@ -26,6 +27,7 @@ export default function OrganizationPage() {
   const [organizationName, setOrganizationName] = useState<string>('');
   const [role, setRole] = useState<api.MemberRole | null>(null);
   const [requiredFields, setRequiredFields] = useState<api.ConfigurableRequiredField[]>([]);
+  const [commodityRules, setCommodityRules] = useState<api.CommodityRule[] | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
 
   useEffect(() => {
@@ -48,6 +50,7 @@ export default function OrganizationPage() {
       setMembers(result.members);
       setInvites(result.invites);
       setRequiredFields(settings.required_fields);
+      setCommodityRules(settings.commodity_rules);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load organization');
     }
@@ -267,31 +270,34 @@ export default function OrganizationPage() {
       )}
 
       {tab === 'settings' && (
-        <div className="lio-card p-6">
-          <h2 className="text-xl font-semibold tracking-tight text-ink">Request Settings</h2>
-          <p className="text-sm text-ink/55 mt-1 mb-4">
-            Choose which optional fields are required when creating a request.
-          </p>
-          <div className="space-y-2">
-            {REQUIRABLE_FIELDS.map((field) => {
-              const checked = requiredFields.includes(field.key);
-              return (
-                <label
-                  key={field.key}
-                  className="flex items-center gap-3 rounded-xl border border-line px-4 py-3 cursor-pointer hover:bg-ink-800/[0.02]"
-                >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    disabled={savingSettings}
-                    onChange={() => toggleRequiredField(field.key)}
-                    className="h-4 w-4 accent-accent-deep"
-                  />
-                  <span className="text-sm text-ink">Require {field.label}</span>
-                </label>
-              );
-            })}
+        <div className="space-y-6">
+          <div className="lio-card p-6">
+            <h2 className="text-xl font-semibold tracking-tight text-ink">Request Settings</h2>
+            <p className="text-sm text-ink/55 mt-1 mb-4">
+              Choose which optional fields are required when creating a request.
+            </p>
+            <div className="space-y-2">
+              {REQUIRABLE_FIELDS.map((field) => {
+                const checked = requiredFields.includes(field.key);
+                return (
+                  <label
+                    key={field.key}
+                    className="flex items-center gap-3 rounded-xl border border-line px-4 py-3 cursor-pointer hover:bg-ink-800/[0.02]"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={savingSettings}
+                      onChange={() => toggleRequiredField(field.key)}
+                      className="h-4 w-4 accent-accent-deep"
+                    />
+                    <span className="text-sm text-ink">Require {field.label}</span>
+                  </label>
+                );
+              })}
+            </div>
           </div>
+          {commodityRules && <CommodityRulesEditor initialRules={commodityRules} onSaved={setCommodityRules} />}
         </div>
       )}
     </div>

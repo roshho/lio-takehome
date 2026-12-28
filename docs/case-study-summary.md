@@ -1,10 +1,42 @@
 # Lio take-home: what was done, what went wrong, how it was fixed
 
-Notes for a presentation. Covers the verification, approval-bonus, follow-up and submission work in this thread. Other threads built the extraction and catalog features, and one of them built the commodity rules at the same time as this thread.
+The implementation map links the case decisions to the code and checks that cover them. The timeline below records how the decisions were reached and preserves the results from the earlier PRs.
 
-**Result:** PR #2 merged into `main` (merge commit `6f65db5`). `make submission` passes with 54 backend tests, and the full Playwright benchmark passes 26 of 26.
+## Current implementation
 
-**Update:** PR #3 (embedding-based Acme bookings) merged afterwards (`main` is now `2ed2fa3`). That tree passes 77 backend tests and the same 26 of 26 benchmark. Parts 1 to 7 below are the verification thread's account; [Part 8](#part-8-catalog-suggestions-container-security-and-final-verification-the-catalog-thread) is the catalog thread's account of its own work and of the final verification and merge.
+| Decision | Where it is implemented | Benchmark or verification |
+| --- | --- | --- |
+| Preserve PDF layout, then extract with `gpt-4.1-mini` at temperature 0. Use the printed grand total when unambiguous and reconcile optional lines against the printed item subtotal. | [PDF upload route](../backend/app/routers/pdf.py), [layout parser](../backend/app/services/pdf.py), [model setting](../backend/app/core/config.py), [prompt and reconciliation](../backend/app/services/extraction.py), [upload and quote edits in New Request](../frontend/src/app/dashboard/new-request/page.tsx) | [Transcription runner](../benchmarks/transcription.mjs), [model comparison](../benchmarks/extraction-model-comparison.md), [five PDF uploads and quote edits](../benchmarks/extraction.spec.mjs) |
+| Show Acme's negotiated catalog prices alongside the quote. Filter by explicit specs, rank vendor matches first, and fall back to word matching when embeddings are unavailable. | [Tenant-scoped article endpoint](../backend/app/routers/articles.py), [catalog search and embeddings](../backend/app/services/article_search.py), [suggestion panel](../frontend/src/app/dashboard/new-request/CatalogSuggestions.tsx) | [Catalog suggestions](../benchmarks/catalog-suggestions.spec.mjs) and [manual/PDF catalog variants](../benchmarks/procurement.spec.mjs) |
+| Apply organization booking rules first, then match known bookings at cosine similarity 0.55 or higher, then keep the extraction model's choice. For Acme, the small software subscription case uses a $2,000 cutoff pending confirmation. | [Rule and example matching](../backend/app/services/commodity_rules.py), [extraction call site](../backend/app/services/extraction.py#L229), [Acme defaults](../backend/app/data/acme_commodity_rules.py), [settings update](../backend/app/routers/organizations.py#L93) | [Acme classifications and Walmart starter controls](../benchmarks/procurement.spec.mjs), [booking-example tests](../backend/tests/test_booking_examples.py) |
+| Waive Acme buyer approval only if the final quoted total and the approval subtotal are both below $2,000. A change to procurement details or a replacement PDF after a decision requires a fresh decision. | [Approval policy and invalidation](../backend/app/routers/requests.py#L131), [PDF replacement](../backend/app/routers/requests.py#L432), [buyer queue](../frontend/src/app/dashboard/approvals/page.tsx) | [Approval boundary cases](../benchmarks/procurement.spec.mjs), [API approval and edit tests](../backend/tests/test_smoke.py#L956) |
+| Keep fractional quantities through create and edit. Guard the create form against double submission. | [Create form](../frontend/src/app/dashboard/new-request/page.tsx#L158), [edit form](../frontend/src/app/dashboard/requests/%5Bid%5D/page.tsx#L134), [request schema](../backend/app/schemas/requests.py), [server rounding](../backend/app/routers/requests.py#L192) | [Fractional quantity and double-click regression](../benchmarks/procurement.spec.mjs#L21) |
+
+### Follow-up changes after PR #3
+
+- `abc9dae` tightened request editing permissions, PDF size checks, and approval recalculation. Extraction and embedding lookups release their database read transactions before calling OpenAI. CI now runs npm audits and image scans. [Request permissions](../backend/app/routers/requests.py#L80), [PDF size check](../backend/app/routers/pdf.py), [embedding transaction](../backend/app/services/article_search.py#L116), [CI workflow](../.github/workflows/verification.yml)
+- `d774aa6` logs the OpenAI status code and request ID on provider failures and shows a generic error in the app. `9ffab0f` gives the extraction call 90 seconds with zero SDK retries. [Extraction call and error handling](../backend/app/services/extraction.py#L186), [timeout and safe logging tests](../backend/tests/test_smoke.py#L531)
+- `8a694d4` documents the Git and ZIP startup path. Compose waits for PostgreSQL over TCP, then for the API health endpoint, and finally for the frontend sign-in page. The backend runs migrations and seeds demo data before it starts serving requests. [Reviewer quick start](../README.md#start-the-demo), [Compose health checks](../docker/compose.yaml), [backend startup](../docker/backend.Dockerfile#L20)
+
+### Latest benchmark results
+
+Run on December 23, 2026 against `8a694d4` using the local Docker demo with its existing seeded PostgreSQL volume, Chrome, and live OpenAI calls. The browser suite uses the saved Walmart starter baseline. [Benchmark commands](../benchmarks/README.md)
+
+| Check | Result | Local output |
+| --- | --- | --- |
+| Full Playwright suite with approvals enabled | 27/27 passed in 2m 30s, including the new double-click and fractional quantity regression. All five vendor PDFs, quote edits, catalog suggestions, Acme bookings, Walmart controls, and the three approval boundaries passed. | `artifacts/benchmark-8a694d4/report/index.html` |
+| Walmart classifications against the saved starter baseline | 3/3 matched for cable ties, toner, and software subscriptions. | `artifacts/benchmark-8a694d4/report/index.html` |
+| PDF-input catalog variant | 2/2 passed. Acme saw the $314 negotiated price and Walmart did not see the Acme article. | `artifacts/benchmark-8a694d4-pdf-catalog/report/index.html` |
+| PDF transcription | All four engines found 43/43 evidence values. Aligned priced rows were 10/10 for pypdf layout and Poppler layout, 6/10 for Tesseract, and 2/10 for plain pypdf. | `artifacts/transcription-benchmark.json` |
+| Direct extraction with the default model, one run per quote | 4/5 passed. OF2312380 omitted the $350 acrylic logo line. | `artifacts/extraction-current-8a694d4.log` |
+| Acme browser recheck of OF2312380 | 3/3 passed. Each run retained the $350 acrylic logo line. | `artifacts/benchmark-8a694d4-of2312380/report/index.html` |
+| `make verify` | Passed. Frontend type checking and all 81 backend tests passed, including the live embedding and PostgreSQL migration tests. | [Make targets](../Makefile) |
+
+The direct extraction scorer uses an in-memory database and calls the service without organization settings. The browser uses the Acme settings through the extraction route. [Direct scorer](../backend/scripts/compare_extraction.py), [extraction route](../backend/app/routers/extraction.py)
+
+## Original delivery timeline
+
+PR #2 merged at `6f65db5` with 54 passing backend tests and 26/26 Playwright checks. PR #3, which added embedding-based Acme bookings, merged at `2ed2fa3` with 77 passing backend tests and 26/26 Playwright checks. Parts 1 to 7 cover verification and submission. [Part 8](#part-8-catalog-suggestions-container-security-and-final-verification-the-catalog-thread) covers the catalog work and the two merges.
 
 ---
 
@@ -43,7 +75,7 @@ Lio's brief for customer Acme Corp had three required items and one optional bon
 | **Negative totals** | **The real bypass.** A negative total is under $2,000, so it was waived. Fixed with `ge=0` |
 | Required-fields refactor | Unnecessary churn, reverted |
 
-**Known limit:** the policy trusts the client-sent total, not the sum of the order lines. Freight, discounts and adjustments legitimately make the two differ, so it can't be validated strictly.
+**Original limit:** the first policy used the client-sent total alone. The follow-up in `abc9dae` also checks the approval subtotal. It takes the higher of each line's quoted and calculated value, with discount lines contributing zero. [Approval policy](../backend/app/routers/requests.py#L131)
 
 ### 2.2 `make submission` and the dev kit
 
@@ -160,7 +192,7 @@ Walmart baseline (starter, `gpt-4.1-mini`): cable ties = 49 Production - Consuma
 
 ---
 
-## 4. Known gaps and trade-offs (all in the PR)
+## 4. Known gaps and trade-offs at the time of PR #2
 
 - "Small" subscription = under $2,000 is my assumption. Acme must confirm.
 - The approval policy trusts the client-sent total.
@@ -291,7 +323,7 @@ The first clean full run gave 23 of 26. Two failures were the container collisio
 
 - **PR #2** merged at 23:33 UTC at `62db17a`, the commit I verified. It was not merged by me; another thread or the account owner did it.
 - **PR #3** merged a few seconds before my own merge call, which GitHub then refused. Its final tree is identical to the one I tested.
-- `main` is `2ed2fa3`. All other branches' changes are contained in it. I updated PR #2's description to match these results.
+- At that point `main` was `2ed2fa3`. I updated PR #2's description to match these results.
 
 ## 8.7 Mistakes in this part
 

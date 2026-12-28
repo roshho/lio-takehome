@@ -22,6 +22,7 @@ npm --prefix benchmarks test -- --grep @catalog
 npm --prefix benchmarks test -- --grep @suggestions
 LIO_BENCHMARK_CATALOG_INPUT=pdf npm --prefix benchmarks test -- --grep @catalog
 npm --prefix benchmarks test -- --grep @commodity
+npm --prefix benchmarks test -- --grep @settings
 LIO_BENCHMARK_BONUS=1 npm --prefix benchmarks test -- --grep @bonus
 ```
 
@@ -36,6 +37,7 @@ Each run replaces the reports under `artifacts/benchmark/`. Set `LIO_BENCHMARK_A
 | Negotiated catalog prices | The Acme requester sees the seeded Hudson article `HUD-00001` for a USB-C dual 4K dock and its **$314** negotiated unit price. Walmart cannot see that Acme suggestion using the same input. The optional PDF path quotes **$389** so the quoted and negotiated prices can be distinguished. Use the path supported by the finished UI. |
 | Catalog suggestions | The panel under each order line narrows as specs are added, tolerates a typo and a synonym, pages through every match, ranks the request vendor first, keeps an imported $389 quote price beside the $314 negotiated price, and stays empty for Walmart. These tests use the app's real embeddings, so the backend needs `OPENAI_API_KEY`. |
 | Commodity rules | Upload three synthetic single-line quotes. Acme must select and save **Electrical Engineering** for nylon cable ties, **IT Hardware** for black printer toner, and **Office Supplies** for a small two-seat monthly software subscription. |
+| Booking rule settings | An admin creates a rule, sees an error for an invalid pattern, edits the saved group, and verifies that a new quote uses it. The test uses a separate benchmark organization and removes its rule afterward. |
 | Optional approvals | A **$1,999.99** request skips the buyer queue and requires no buyer action. **$2,000.00** and **$2,000.01** enter the buyer queue and can be approved through the UI. |
 
 The quote expectations compare displayed amounts at cent precision. They accept known vendor name variants and equivalent units. Explicit freight, tax, and recycling charges may appear separately. The quotes establish the correct gross total, including a discount on quote 4120 and the Apple recycling fee. Quote numbers and source pages are in the fixture. Generated titles are checked for product meaning. Department and commodity group can be reviewed separately when the source lacks an unambiguous value.
